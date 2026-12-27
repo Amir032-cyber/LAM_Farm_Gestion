@@ -450,7 +450,18 @@ export default {
     async fetch(req: Request, env: Env): Promise<Response> {
         const url = new URL(req.url);
         if (req.method === "POST" && url.pathname === "/assistant") {
-            return handleAssistant(req, env);
+            try {
+                return await handleAssistant(req, env);
+            } catch (err) {
+                console.error("assistant crash", err);
+                return json(
+                    {
+                        message:
+                            "Avicult IA a rencontré un problème. Réessayez ou saisissez depuis les écrans.",
+                    },
+                    500
+                );
+            }
         }
         if (req.method === "POST" && url.pathname === "/assistant/confirm") {
             return handleConfirm(req, env);
@@ -594,16 +605,33 @@ async function handleAssistant(req: Request, env: Env): Promise<Response> {
             tools: outilsAutorises,
         })) as {
             response?: string;
-            tool_calls?: { name: string; arguments: Record<string, unknown> }[];
+            tool_calls?: {
+                name: string;
+                arguments?: Record<string, unknown> | string;
+            }[];
         };
 
         const appel = reponse.tool_calls?.[0];
         if (!appel) {
-            return json({ message: reponse.response ?? "Je n'ai pas compris." });
+            return json({
+                message:
+                    reponse.response ??
+                    "Je n'ai pas compris votre demande. Reformulez ou utilisez les écrans.",
+            });
         }
 
         const nom = appel.name;
-        const args = appel.arguments ?? {};
+        // Certains modèles renvoient arguments en chaîne JSON
+        let args: Record<string, unknown> = {};
+        if (typeof appel.arguments === "string") {
+            try {
+                args = JSON.parse(appel.arguments) as Record<string, unknown>;
+            } catch {
+                args = {};
+            }
+        } else {
+            args = (appel.arguments ?? {}) as Record<string, unknown>;
+        }
 
         // Lecture → exécution immédiate
         if (OUTILS_LECTURE.some((o) => o.name === nom)) {

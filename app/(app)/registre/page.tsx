@@ -262,17 +262,38 @@ export default function Registre() {
 
             {bandeId && (
                 <div className="flex flex-col gap-3">
-                    <Compteur
-                        label="Morts le matin"
-                        valeur={mortsMatin}
-                        onChange={setMortsMatin}
-                    />
-                    <Compteur
-                        label="Morts le soir"
-                        valeur={mortsSoir}
-                        onChange={setMortsSoir}
-                    />
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="carte flex flex-col gap-1">
+                        <span className="etiquette">Mortalité</span>
+                        <div className="flex flex-col gap-2">
+                            <Compteur
+                                label="Morts le matin"
+                                valeur={mortsMatin}
+                                onChange={setMortsMatin}
+                            />
+                            <Compteur
+                                label="Morts le soir"
+                                valeur={mortsSoir}
+                                onChange={setMortsSoir}
+                            />
+                        </div>
+                    </div>
+
+                    <div className="carte flex flex-col gap-3">
+                        <label className="flex flex-col gap-1">
+                            <span className="etiquette">Aliment distribué</span>
+                            <select
+                                className="champ"
+                                value={feedId}
+                                onChange={(e) => setFeedId(e.target.value)}
+                            >
+                                <option value="">Choisir l'aliment</option>
+                                {aliments.map((a) => (
+                                    <option key={a.id} value={a.id}>
+                                        {a.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
                         <label className="flex flex-col gap-1">
                             <span className="etiquette">Aliment (kg)</span>
                             <input
@@ -288,32 +309,17 @@ export default function Registre() {
                             </span>
                         </label>
                         <label className="flex flex-col gap-1">
-                            <span className="etiquette">Aliment distribué</span>
-                            <select
+                            <span className="etiquette">Eau (litres)</span>
+                            <input
+                                type="number"
+                                min={0}
+                                inputMode="decimal"
                                 className="champ"
-                                value={feedId}
-                                onChange={(e) => setFeedId(e.target.value)}
-                            >
-                                <option value="">—</option>
-                                {aliments.map((a) => (
-                                    <option key={a.id} value={a.id}>
-                                        {a.name}
-                                    </option>
-                                ))}
-                            </select>
+                                value={eau}
+                                onChange={(e) => setEau(e.target.value)}
+                            />
                         </label>
                     </div>
-                    <label className="flex flex-col gap-1">
-                        <span className="etiquette">Eau consommée (litres)</span>
-                        <input
-                            type="number"
-                            min={0}
-                            inputMode="decimal"
-                            className="champ"
-                            value={eau}
-                            onChange={(e) => setEau(e.target.value)}
-                        />
-                    </label>
 
                     <div className="carte">
                         <p className="etiquette mb-2">Œufs du jour</p>
@@ -332,7 +338,7 @@ export default function Registre() {
                                 />
                             </label>
                             <label className="flex flex-col gap-1">
-                                <span className="text-sm">Isolés</span>
+                                <span className="text-sm">Œufs isolés</span>
                                 <input
                                     type="number"
                                     min={0}
@@ -343,7 +349,7 @@ export default function Registre() {
                                 />
                             </label>
                             <label className="flex flex-col gap-1">
-                                <span className="text-sm">Cassés</span>
+                                <span className="text-sm">Œufs cassés</span>
                                 <input
                                     type="number"
                                     min={0}
@@ -354,10 +360,13 @@ export default function Registre() {
                                 />
                             </label>
                         </div>
-                        <p className="mt-2 text-sm text-slate-600">
-                            = {oeufsCollectes} œufs → {pleins} plateau
-                            {pleins > 1 ? "x" : ""} + {intacts % (ferme.eggs_per_tray)} isolé
+                        <p className="mt-2 text-sm font-medium text-slate-700">
+                            {oeufsCollectes} œufs collectés → {pleins} plateau
+                            {pleins > 1 ? "x" : ""} +{" "}
+                            {intacts % (ferme.eggs_per_tray)} isolé
                             {intacts % (ferme.eggs_per_tray) > 1 ? "s" : ""}
+                            {(Number(casses) || 0) > 0 &&
+                                ` · ${casses} cassé${Number(casses) > 1 ? "s" : ""}`}
                         </p>
                     </div>
 

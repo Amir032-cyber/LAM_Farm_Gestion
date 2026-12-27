@@ -38,7 +38,19 @@ export async function POST(req: Request) {
             body: JSON.stringify(body),
         });
         const data = await res.json().catch(() => null);
-        return NextResponse.json(data ?? { message: "Réponse vide de Avicult IA." });
+        if (data === null) {
+            console.error(
+                "Avicult IA : réponse non-JSON du Worker",
+                res.status
+            );
+            return NextResponse.json(
+                {
+                    message: `Avicult IA a renvoyé une réponse invalide (HTTP ${res.status}). Réessayez dans un instant.`,
+                },
+                { status: 502 }
+            );
+        }
+        return NextResponse.json(data);
     } catch {
         return NextResponse.json(
             { message: "Avicult IA est indisponible. Réessayez plus tard." },
