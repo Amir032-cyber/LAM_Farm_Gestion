@@ -33,7 +33,7 @@ const ACTIONS = [
 
 function MiniCourbe({
     points,
-    couleur = "#16a34a",
+    couleur = "#2e6b4f",
     hauteur = 56,
 }: {
     points: number[];
@@ -322,9 +322,15 @@ export default function TableauDeBord() {
         <div className="flex flex-col gap-4">
             <div className="flex items-end justify-between">
                 <div>
-                    <p className="text-sm capitalize text-slate-500">{dateFR}</p>
+                    <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">
+                            <span className="h-1.5 w-1.5 rounded-full bg-green-600" />
+                            En ligne
+                        </span>
+                    </div>
+                    <p className="mt-1 text-sm capitalize text-slate-500">{dateFR}</p>
                     {prenom && (
-                        <h1 className="text-2xl font-bold">Bonjour {prenom}</h1>
+                        <h1 className="text-3xl font-semibold">Bonjour {prenom}</h1>
                     )}
                 </div>
                 <select
@@ -351,7 +357,7 @@ export default function TableauDeBord() {
                             {k.icon}
                             <span className="text-xs font-medium">{k.label}</span>
                         </span>
-                        <span className="text-xl font-bold text-slate-900">
+                        <span className="font-display text-2xl font-semibold text-slate-900">
                             {k.valeur}
                         </span>
                     </div>
@@ -508,13 +514,13 @@ export default function TableauDeBord() {
                         <p className="mb-1 text-xs font-semibold text-slate-500">
                             Œufs collectés — 30 jours
                         </p>
-                        <MiniCourbe points={serieOeufs} couleur="#16a34a" />
+                        <MiniCourbe points={serieOeufs} couleur="#2e6b4f" />
                     </div>
                     <div className="carte">
                         <p className="mb-1 text-xs font-semibold text-slate-500">
                             Mortalité — 30 jours
                         </p>
-                        <MiniCourbe points={serieMorts} couleur="#dc2626" />
+                        <MiniCourbe points={serieMorts} couleur="#b3402f" />
                     </div>
                 </section>
             )}

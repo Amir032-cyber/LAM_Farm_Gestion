@@ -1,127 +1,148 @@
 @import "tailwindcss";
 
 @theme {
-    --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font-sans: var(--font-inter), "Inter", ui-sans-serif, system-ui, sans-serif;
+    --font-display: var(--font-fraunces), "Fraunces", Georgia, serif;
+
+    /* Palette « ferme chaleureuse » (inspiree de la reference) */
+    --color-cream: #f7f3ec;
+    --color-encre: #16211c;
+    --color-foret: #1d4a38;
+    --color-foret-clair: #2e6b4f;
+    --color-ambre: #e8a33d;
+    --color-terre: #8a7a63;
+
+    /* Override de l'echelle verte pour toute l'app */
+    --color-green-50: #eef5f0;
+    --color-green-100: #dcebe2;
+    --color-green-600: #2e6b4f;
+    --color-green-700: #245239;
+    --color-green-800: #1d4a38;
+    --color-green-900: #163a2b;
+
+    /* Nuances « ardoise » réchauffées (crème) pour toute l'app */
+    --color-slate-50: #faf7f1;
+    --color-slate-100: #f2eee4;
+    --color-slate-200: #ded9cf;
+    --color-slate-300: #cfc7b6;
+    --color-slate-400: #a3987f;
+    --color-slate-500: #7d7260;
+    --color-slate-600: #5c5344;
+    --color-slate-700: #3f382d;
+    --color-slate-800: #2a251d;
+    --color-slate-900: #1c1813;
+    --color-slate-950: #14110d;
 }
 
 :root {
-    --background: #f8fafc;
-    --foreground: #0f172a;
+    --background: #f7f3ec;
+    --foreground: #16211c;
 }
 
 body {
     background: var(--background);
     color: var(--foreground);
-    /* Contraste élevé pour une utilisation en plein soleil */
     font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2 {
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
 }
 
 /* Cibles tactiles ≥ 48 px */
-.btn {
-    display: inline-flex;
-    min-height: 3rem;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    border-radius: 0.75rem;
-    padding: 0.75rem 1rem;
-    font-size: 1rem;
-    font-weight: 600;
-    transition: background-color 0.15s;
-}
-.btn:disabled {
-    opacity: 0.5;
-}
-.btn-primaire {
-    display: inline-flex;
-    min-height: 3rem;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    border-radius: 0.75rem;
-    padding: 0.75rem 1rem;
-    font-size: 1rem;
-    font-weight: 600;
-    background: #15803d;
-    color: #fff;
-    transition: background-color 0.15s;
-}
-.btn-primaire:hover {
-    background: #166534;
-}
-.btn-primaire:disabled {
-    opacity: 0.5;
-}
-.btn-secondaire {
-    display: inline-flex;
-    min-height: 3rem;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    border-radius: 0.75rem;
-    padding: 0.75rem 1rem;
-    font-size: 1rem;
-    font-weight: 600;
-    background: #fff;
-    color: #1e293b;
-    box-shadow: inset 0 0 0 1px #cbd5e1;
-    transition: background-color 0.15s;
-}
-.btn-secondaire:hover {
-    background: #f8fafc;
-}
-.btn-secondaire:disabled {
-    opacity: 0.5;
-}
+.btn,
+.btn-primaire,
+.btn-secondaire,
 .btn-danger {
     display: inline-flex;
     min-height: 3rem;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    border-radius: 0.75rem;
+    border-radius: 0.9rem;
     padding: 0.75rem 1rem;
     font-size: 1rem;
     font-weight: 600;
-    background: #b91c1c;
-    color: #fff;
-    transition: background-color 0.15s;
+    transition:
+        background-color 0.15s,
+        border-color 0.15s,
+        color 0.15s;
 }
-.btn-danger:hover {
-    background: #991b1b;
-}
+.btn:disabled,
+.btn-primaire:disabled,
+.btn-secondaire:disabled,
 .btn-danger:disabled {
     opacity: 0.5;
+}
+
+.btn-primaire {
+    background: #1d4a38;
+    color: #fff;
+}
+.btn-primaire:hover {
+    background: #245239;
+}
+
+.btn-secondaire {
+    background: #fff;
+    color: #16211c;
+    box-shadow: inset 0 0 0 1px #ded9cf;
+}
+.btn-secondaire:hover {
+    background: #f1ece1;
+}
+
+.btn-danger {
+    background: #b3402f;
+    color: #fff;
+}
+.btn-danger:hover {
+    background: #9c3627;
 }
 
 .champ {
     min-height: 3rem;
     width: 100%;
-    border-radius: 0.75rem;
-    border: 1px solid #cbd5e1;
+    border-radius: 0.9rem;
+    border: 1px solid #ded9cf;
     background: #fff;
     padding: 0.75rem 1rem;
     font-size: 1rem;
-    color: #0f172a;
+    color: #16211c;
     outline: none;
+    transition:
+        border-color 0.15s,
+        box-shadow 0.15s;
+}
+.champ::placeholder {
+    color: #a3987f;
 }
 .champ:focus {
-    border-color: #16a34a;
-    box-shadow: 0 0 0 2px #bbf7d0;
+    border-color: #1d4a38;
+    box-shadow: 0 0 0 3px rgb(29 74 56 / 0.12);
+}
+select.champ {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2316211c' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 1rem center;
+    padding-right: 2.5rem;
 }
 
 .carte {
     border-radius: 1rem;
+    border: 1px solid #ded9cf;
     background: #fff;
     padding: 1rem;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
-    box-shadow: 0 0 0 1px #e2e8f0;
 }
 
 .etiquette {
-    font-size: 0.875rem;
-    font-weight: 500;
+    font-size: 0.78rem;
+    font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.025em;
-    color: #64748b;
+    letter-spacing: 0.06em;
+    color: #8a7a63;
 }

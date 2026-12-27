@@ -92,7 +92,7 @@ export default function CopiloteIA() {
                             Avicult IA
                             <BadgeCheck
                                 size={16}
-                                className="text-sky-300"
+                                className="text-amber-300"
                                 aria-label="Assistant vérifié"
                             />
                         </p>
