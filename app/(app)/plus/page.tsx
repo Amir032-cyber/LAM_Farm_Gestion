@@ -7,6 +7,7 @@ import {
     ChevronRight,
     FileBarChart,
     LogOut,
+    MessageCircle,
     Settings,
     ShoppingBasket,
     Users,
@@ -15,6 +16,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 
 const LIENS = [
+    { href: "/messages", label: "Messages", icon: MessageCircle },
     { href: "/bandes", label: "Bandes", icon: Users },
     { href: "/ventes", label: "Ventes et créances", icon: ShoppingBasket },
     { href: "/sante", label: "Santé", icon: Bandage },

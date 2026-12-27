@@ -38,6 +38,36 @@ export interface MemberName {
     fonction: string | null;
 }
 
+// ===== Messagerie =====
+export type TypeConversation = "direct" | "groupe";
+export type TypeMessage = "texte" | "image" | "video" | "fichier";
+
+export interface Conversation {
+    id: string;
+    farm_id: string;
+    type: TypeConversation;
+    name: string | null;
+    created_by: string;
+    created_at: string;
+}
+
+export interface MembreConversation {
+    conversation_id: string;
+    user_id: string;
+    joined_at: string;
+}
+
+export interface MessageChat {
+    id: string;
+    conversation_id: string;
+    sender_id: string;
+    kind: TypeMessage;
+    body: string | null;
+    media_path: string | null;
+    media_name: string | null;
+    created_at: string;
+}
+
 /** Entrée de l'annuaire affichée dans les @mentions. */
 export interface ContactEquipe {
     user_id: string;
