@@ -6,11 +6,14 @@ import {
     Bandage,
     Building2,
     ChevronRight,
+    Download,
     FileBarChart,
     LogOut,
     MessageCircle,
+    Monitor,
     Settings,
     ShoppingBasket,
+    Smartphone,
     Users,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -52,6 +55,21 @@ const LABELS_ROLE: Record<RoleMembre, string> = {
     comptable: "Comptable",
     ouvrier: "Ouvrier",
 };
+
+const LIENS_APPS = [
+    {
+        href: "https://github.com/Amir032-cyber/LAM_Farm_Gestion/releases/latest/download/AvicultPro-Android.apk",
+        label: "Android (APK)",
+        detail: "≈ 5 Mo — à installer directement sur le téléphone",
+        icon: Smartphone,
+    },
+    {
+        href: "https://github.com/Amir032-cyber/LAM_Farm_Gestion/releases/latest/download/AvicultPro-Windows.exe",
+        label: "Windows (.exe)",
+        detail: "≈ 71 Mo — application de bureau autonome",
+        icon: Monitor,
+    },
+];
 
 function initiales(nom?: string | null, email?: string | null) {
     const source = nom?.trim() || email?.split("@")[0] || "?";
@@ -120,6 +138,40 @@ export default function Plus() {
                         </div>
                     </div>
                 </div>
+            </section>
+
+            {/* Applications téléchargeables */}
+            <section>
+                <p className="etiquette mb-1.5 px-1">Applications</p>
+                <nav className="carte flex flex-col divide-y divide-slate-100 p-0">
+                    {LIENS_APPS.map(({ href, label, detail, icon: Icon }) => (
+                        <a
+                            key={href}
+                            href={href}
+                            download
+                            className="group flex items-center gap-3 px-4 py-3.5 text-[15px] font-medium text-slate-800 transition active:bg-slate-50"
+                        >
+                            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-green-50 text-green-800 transition group-active:bg-green-800 group-active:text-white">
+                                <Icon size={20} />
+                            </span>
+                            <span className="min-w-0 flex-1">
+                                <span className="block">{label}</span>
+                                <span className="block truncate text-xs font-normal text-slate-500">
+                                    {detail}
+                                </span>
+                            </span>
+                            <Download
+                                size={18}
+                                className="shrink-0 text-slate-400 transition group-active:text-green-800"
+                            />
+                        </a>
+                    ))}
+                </nav>
+                <p className="mt-2 px-1 text-[11px] leading-relaxed text-slate-400">
+                    Sur Android, autorisez « Installer depuis cette source » si
+                    le téléphone le demande. Les deux applications affichent ce
+                    même site : elles sont toujours à jour.
+                </p>
             </section>
 
             {/* Menus groupés */}

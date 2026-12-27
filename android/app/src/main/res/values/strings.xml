@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AvicultPro</string>
+    <string name="title_activity_main">AvicultPro</string>
+    <string name="package_name">ci.avicultpro.app</string>
+    <string name="custom_url_scheme">ci.avicultpro.app</string>
+</resources>

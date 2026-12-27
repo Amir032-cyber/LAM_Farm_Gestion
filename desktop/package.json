@@ -1,0 +1,29 @@
+{
+    "name": "avicultpro-desktop",
+    "version": "1.0.0",
+    "description": "AvicultPro — gestion de ferme avicole",
+    "main": "main.js",
+    "private": true,
+    "scripts": {
+        "start": "electron .",
+        "dist": "electron-builder --win portable"
+    },
+    "devDependencies": {
+        "electron": "^33.0.0",
+        "electron-builder": "^25.1.8"
+    },
+    "build": {
+        "appId": "ci.avicultpro.app",
+        "productName": "AvicultPro",
+        "directories": {
+            "output": "dist"
+        },
+        "win": {
+            "target": ["portable"],
+            "artifactName": "AvicultPro-Setup-${version}.exe"
+        },
+        "portable": {
+            "artifactName": "AvicultPro-${version}.exe"
+        }
+    }
+}

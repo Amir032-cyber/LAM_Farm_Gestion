@@ -47,3 +47,12 @@ cahier_utf8.txt
 # open-next / cloudflare build
 .open-next/
 .wrangler/
+
+# apps mobiles / bureau
+desktop/node_modules/
+desktop/dist/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/capacitor-cordova-android-plugins/
