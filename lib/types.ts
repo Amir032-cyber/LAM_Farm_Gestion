@@ -90,6 +90,13 @@ export interface Aliment {
     bag_weight_kg: number;
 }
 
+export interface Fournisseur {
+    id: string;
+    farm_id: string;
+    name: string;
+    phone?: string | null;
+}
+
 export interface StockVue {
     feed_id: string;
     name: string;

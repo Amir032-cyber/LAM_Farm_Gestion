@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatKg, formatMontant, aujourdHuiISO } from "@/lib/calculs";
 import { enqueue } from "@/lib/horsligne/db";
-import type { Aliment, Outil, StockVue } from "@/lib/types";
+import type { Aliment, Outil, StockVue, Fournisseur } from "@/lib/types";
 
 const ETATS_OUTIL: Record<string, string> = {
     neuf: "Neuf",
@@ -19,6 +19,7 @@ export default function Stock() {
     const supabase = createClient();
     const [stocks, setStocks] = useState<StockVue[]>([]);
     const [aliments, setAliments] = useState<Aliment[]>([]);
+    const [fournisseurs, setFournisseurs] = useState<Fournisseur[]>([]);
     const [outils, setOutils] = useState<Outil[]>([]);
     const [onglet, setOnglet] = useState<"achat" | "mouvement" | "materiel">("achat");
     const [msg, setMsg] = useState<string | null>(null);
@@ -34,6 +35,7 @@ export default function Stock() {
         amount_paid: "",
         date: aujourdHuiISO(),
         payment_method: "especes",
+        supplier_name: "",
     });
     const [mvt, setMvt] = useState({
         feed_id: "",
@@ -57,17 +59,20 @@ export default function Stock() {
 
     const charger = useCallback(async () => {
         if (!ferme) return;
-        const [{ data: st }, { data: fs }, { data: ts }] = await Promise.all([
-            supabase.from("v_feed_stock").select("*").eq("farm_id", ferme.id),
-            supabase.from("feeds").select("*").eq("farm_id", ferme.id),
-            supabase
-                .from("tools_equipment")
-                .select("*")
-                .eq("farm_id", ferme.id)
-                .order("purchase_date", { ascending: false }),
-        ]);
+        const [{ data: st }, { data: fs }, { data: ts }, { data: fsu }] =
+            await Promise.all([
+                supabase.from("v_feed_stock").select("*").eq("farm_id", ferme.id),
+                supabase.from("feeds").select("*").eq("farm_id", ferme.id),
+                supabase
+                    .from("tools_equipment")
+                    .select("*")
+                    .eq("farm_id", ferme.id)
+                    .order("purchase_date", { ascending: false }),
+                supabase.from("suppliers").select("*").eq("farm_id", ferme.id),
+            ]);
         setStocks((st as StockVue[]) ?? []);
         setAliments((fs as Aliment[]) ?? []);
+        setFournisseurs((fsu as Fournisseur[]) ?? []);
         setOutils((ts as Outil[]) ?? []);
         if (!achat.feed_id && fs?.[0])
             setAchat((a) => ({ ...a, feed_id: fs[0].id }));
@@ -98,7 +103,28 @@ export default function Stock() {
         }
         setEnvoi(true);
         let feedId = achat.feed_id;
+        let supplierId: string | null = null;
         try {
+            const nomFournisseur = achat.supplier_name.trim();
+            if (nomFournisseur) {
+                const { data: existF } = await supabase
+                    .from("suppliers")
+                    .select("id")
+                    .eq("farm_id", ferme.id)
+                    .eq("name", nomFournisseur)
+                    .maybeSingle();
+                if (existF) {
+                    supplierId = existF.id;
+                } else {
+                    const { data: creeF, error: errF } = await supabase
+                        .from("suppliers")
+                        .insert({ farm_id: ferme.id, name: nomFournisseur })
+                        .select("id")
+                        .single();
+                    if (errF) throw errF;
+                    supplierId = creeF.id;
+                }
+            }
             if (feedId === "nouveau") {
                 const nom = achat.feed_name.trim();
                 if (!nom) {
@@ -145,6 +171,7 @@ export default function Stock() {
             unit_price: Number(achat.unit_price),
             amount_paid: paye,
             payment_method: achat.payment_method,
+            supplier_id: supplierId,
         };
         try {
             if (navigator.onLine) {
@@ -156,7 +183,7 @@ export default function Stock() {
                     p_bags: payload.bags,
                     p_unit_price: payload.unit_price,
                     p_paid: payload.amount_paid,
-                    p_supplier: null,
+                    p_supplier: payload.supplier_id,
                     p_method: payload.payment_method,
                 });
                 if (error) throw error;
@@ -183,6 +210,7 @@ export default function Stock() {
                 unit_price: "",
                 amount_paid: "",
                 feed_name: "",
+                supplier_name: "",
             }));
             void charger();
         } catch (err) {
@@ -321,9 +349,38 @@ export default function Stock() {
                                             feed_name: e.target.value,
                                         }))
                                     }
-                                    placeholder="Ex : Maïs, Tourteau de soja…"
+                                    placeholder="Maïs"
                                     list="suggestions-aliments"
                                 />
+                                <div className="mt-1 flex flex-wrap gap-1.5">
+                                    {[
+                                        "Maïs",
+                                        "Tourteau de soja",
+                                        "Son de blé",
+                                        "Coquillages",
+                                        "CMV",
+                                    ].map((s) => (
+                                        <button
+                                            key={s}
+                                            type="button"
+                                            onClick={() =>
+                                                setAchat((a) => ({
+                                                    ...a,
+                                                    feed_id: "nouveau",
+                                                    feed_name: s,
+                                                }))
+                                            }
+                                            className={`rounded-full px-3 py-1.5 text-xs font-semibold ring-1 transition ${
+                                                achat.feed_name === s &&
+                                                achat.feed_id === "nouveau"
+                                                    ? "bg-green-800 text-white ring-green-800"
+                                                    : "bg-white text-slate-600 ring-slate-300 active:bg-slate-100"
+                                            }`}
+                                        >
+                                            {s}
+                                        </button>
+                                    ))}
+                                </div>
                                 <datalist id="suggestions-aliments">
                                     {[
                                         "Maïs",
@@ -431,17 +488,39 @@ export default function Stock() {
                             </select>
                         </label>
                     </div>
-                    <label className="flex flex-col gap-1">
-                        <span className="etiquette">Date</span>
-                        <input
-                            type="date"
-                            className="champ"
-                            value={achat.date}
-                            onChange={(e) =>
-                                setAchat((a) => ({ ...a, date: e.target.value }))
-                            }
-                        />
-                    </label>
+                    <div className="grid grid-cols-2 gap-3">
+                        <label className="flex flex-col gap-1">
+                            <span className="etiquette">Fournisseur</span>
+                            <input
+                                className="champ"
+                                value={achat.supplier_name}
+                                onChange={(e) =>
+                                    setAchat((a) => ({
+                                        ...a,
+                                        supplier_name: e.target.value,
+                                    }))
+                                }
+                                placeholder="Nom du fournisseur"
+                                list="fournisseurs"
+                            />
+                            <datalist id="fournisseurs">
+                                {fournisseurs.map((f) => (
+                                    <option key={f.id} value={f.name} />
+                                ))}
+                            </datalist>
+                        </label>
+                        <label className="flex flex-col gap-1">
+                            <span className="etiquette">Date</span>
+                            <input
+                                type="date"
+                                className="champ"
+                                value={achat.date}
+                                onChange={(e) =>
+                                    setAchat((a) => ({ ...a, date: e.target.value }))
+                                }
+                            />
+                        </label>
+                    </div>
                     {peutEcrire && (
                         <button onClick={envoyerAchat} disabled={envoi} className="btn-primaire">
                             {envoi ? "Enregistrement…" : "Enregistrer l'achat"}

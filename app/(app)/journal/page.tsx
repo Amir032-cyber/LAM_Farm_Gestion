@@ -4,36 +4,44 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { antiFormule, formatDate, formatMontant } from "@/lib/calculs";
-import type { EcritureJournal } from "@/lib/types";
+import type { Bande, EcritureJournal } from "@/lib/types";
 
-const CATEGORIES_DEPENSE = [
-    "achat_poussins",
-    "aliment",
-    "veterinaire",
-    "outillage",
-    "salaire",
-    "divers",
-    "apport",
-    "retrait",
-];
-const CATEGORIES_RECETTE = [
-    "vente_oeufs",
-    "vente_plateaux",
-    "vente_volailles",
-    "vente_fumier",
-    "divers",
+// Liste unifiée inspirée de la référence : les mêmes catégories
+// sont proposées pour les recettes comme pour les dépenses.
+const CATEGORIES: [string, string][] = [
+    ["aliment", "Aliment"],
+    ["veterinaire", "Santé"],
+    ["achat_poussins", "Poussins"],
+    ["main_oeuvre", "Main-d'œuvre"],
+    ["eau_electricite", "Eau, électricité"],
+    ["outillage", "Matériel"],
+    ["salaire", "Salaire"],
+    ["vente_oeufs", "Vente d'œufs"],
+    ["vente_volailles", "Vente de volailles"],
+    ["autre_vente", "Autre vente"],
+    ["apport", "Apport du propriétaire"],
+    ["retrait", "Retrait du propriétaire"],
+    ["divers", "Divers"],
 ];
 
 const LABELS: Record<string, string> = {
-    achat_poussins: "Achat de poussins",
+    achat_poussins: "Poussins",
     aliment: "Aliment",
-    veterinaire: "Vétérinaire / santé",
-    outillage: "Outillage",
+    veterinaire: "Santé",
+    outillage: "Matériel",
     salaire: "Salaire",
+    main_oeuvre: "Main-d'œuvre",
+    eau_electricite: "Eau, électricité",
     vente_oeufs: "Vente d'œufs",
     vente_plateaux: "Vente de plateaux",
     vente_volailles: "Vente de volailles",
+    vente_plateaux_oeufs: "Vente d'œufs (plateaux)",
+    vente_oeufs_casses: "Vente d'œufs cassés",
+    vente_volailles_vives: "Vente de volailles",
+    vente_poulets_reformes: "Vente de volailles",
     vente_fumier: "Vente de fumier",
+    vente_autres: "Autre vente",
+    autre_vente: "Autre vente",
     apport: "Apport du propriétaire",
     retrait: "Retrait du propriétaire",
     divers: "Divers",
@@ -43,6 +51,7 @@ export default function Journal() {
     const { ferme, role, peutVoirArgent } = useFerme();
     const supabase = createClient();
     const [ecritures, setEcritures] = useState<EcritureJournal[]>([]);
+    const [bandes, setBandes] = useState<Bande[]>([]);
     const [debut, setDebut] = useState(() => {
         const d = new Date();
         d.setDate(1);
@@ -56,6 +65,7 @@ export default function Journal() {
         amount: "",
         method: "especes",
         date: new Date().toISOString().slice(0, 10),
+        batch_id: "",
     });
     const [msg, setMsg] = useState<string | null>(null);
     const [erreur, setErreur] = useState<string | null>(null);
@@ -82,6 +92,11 @@ export default function Journal() {
             .order("created_at")
             .order("id");
         setEcritures((data as EcritureJournal[]) ?? []);
+        const { data: bs } = await supabase
+            .from("batches")
+            .select("id, code")
+            .eq("farm_id", ferme.id);
+        setBandes((bs as Bande[]) ?? []);
     }, [ferme, supabase, debut, fin, peutVoirArgent]);
 
     useEffect(() => {
@@ -137,7 +152,7 @@ export default function Journal() {
             p_direction: form.direction,
             p_amount: montant,
             p_method: form.method,
-            p_batch: null,
+            p_batch: form.batch_id || null,
             p_attachment: null,
         });
         if (error) {
@@ -402,12 +417,9 @@ export default function Journal() {
                                     }))
                                 }
                             >
-                                {(form.direction === "depense"
-                                    ? CATEGORIES_DEPENSE
-                                    : CATEGORIES_RECETTE
-                                ).map((c) => (
-                                    <option key={c} value={c}>
-                                        {LABELS[c] ?? c}
+                                {CATEGORIES.map(([v, l]) => (
+                                    <option key={v} value={v}>
+                                        {l}
                                     </option>
                                 ))}
                             </select>
@@ -464,6 +476,26 @@ export default function Journal() {
                             />
                         </label>
                     </div>
+                    <label className="flex flex-col gap-1">
+                        <span className="etiquette">Bande (facultatif)</span>
+                        <select
+                            className="champ"
+                            value={form.batch_id}
+                            onChange={(e) =>
+                                setForm((f) => ({
+                                    ...f,
+                                    batch_id: e.target.value,
+                                }))
+                            }
+                        >
+                            <option value="">Aucune</option>
+                            {bandes.map((b) => (
+                                <option key={b.id} value={b.id}>
+                                    {b.code}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
 
                     {erreur && (
                         <p className="rounded-xl bg-red-50 p-3 text-sm font-medium text-red-800">

@@ -242,7 +242,7 @@ export default function Registre() {
                         <option value="">Choisir…</option>
                         {bandesActives.map((b) => (
                             <option key={b.id} value={b.id}>
-                                {b.code} — {b.kind}
+                                {b.code} — {b.initial_count} oiseaux
                             </option>
                         ))}
                     </select>
@@ -282,9 +282,12 @@ export default function Registre() {
                                 value={alimentKg}
                                 onChange={(e) => setAlimentKg(e.target.value)}
                             />
+                            <span className="text-xs text-slate-500">
+                                Le stock diminue de la quantité distribuée.
+                            </span>
                         </label>
                         <label className="flex flex-col gap-1">
-                            <span className="etiquette">Aliment</span>
+                            <span className="etiquette">Aliment distribué</span>
                             <select
                                 className="champ"
                                 value={feedId}

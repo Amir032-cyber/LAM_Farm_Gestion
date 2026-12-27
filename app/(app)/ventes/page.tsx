@@ -18,10 +18,10 @@ const PRODUITS = [
 const LABELS: Record<string, string> = {
     plateaux_oeufs: "Plateaux d'œufs",
     oeufs_casses: "Œufs cassés",
-    volailles_vives: "Volailles vives",
+    volailles_vives: "Volailles",
     poulets_reformes: "Poulets réformés",
-    fumier: "Fumier",
-    autres: "Autres",
+    fumier: "Fientes",
+    autres: "Autre",
 };
 
 export default function Ventes() {
@@ -212,7 +212,7 @@ export default function Ventes() {
                             </select>
                         </label>
                         <label className="flex flex-col gap-1">
-                            <span className="etiquette">Bande</span>
+                            <span className="etiquette">Bande d'origine (facultatif)</span>
                             <select
                                 className="champ"
                                 value={form.batch_id}
