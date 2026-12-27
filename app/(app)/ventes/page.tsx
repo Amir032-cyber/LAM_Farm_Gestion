@@ -30,6 +30,7 @@ export default function Ventes() {
     const [ventes, setVentes] = useState<Vente[]>([]);
     const [bandes, setBandes] = useState<Bande[]>([]);
     const [clients, setClients] = useState<{ id: string; name: string }[]>([]);
+    const [encaisse, setEncaisse] = useState<Map<string, number>>(new Map());
     const [form, setForm] = useState({
         product: "plateaux_oeufs",
         quantity: "",
@@ -52,20 +53,36 @@ export default function Ventes() {
 
     const charger = useCallback(async () => {
         if (!ferme) return;
-        const [{ data: vs }, { data: bs }, { data: cs }] = await Promise.all([
-            supabase
-                .from("sales")
-                .select("*")
-                .eq("farm_id", ferme.id)
-                .is("cancelled_at", null)
-                .order("sale_date", { ascending: false })
-                .limit(100),
-            supabase.from("batches").select("id, code").eq("farm_id", ferme.id),
-            supabase.from("customers").select("id, name").eq("farm_id", ferme.id),
-        ]);
+        const [{ data: vs }, { data: bs }, { data: cs }, { data: ps }] =
+            await Promise.all([
+                supabase
+                    .from("sales")
+                    .select("*")
+                    .eq("farm_id", ferme.id)
+                    .is("cancelled_at", null)
+                    .order("sale_date", { ascending: false })
+                    .limit(100),
+                supabase
+                    .from("batches")
+                    .select("id, code")
+                    .eq("farm_id", ferme.id),
+                supabase
+                    .from("customers")
+                    .select("id, name")
+                    .eq("farm_id", ferme.id),
+                supabase
+                    .from("payments")
+                    .select("sale_id, amount")
+                    .eq("farm_id", ferme.id),
+            ]);
         setVentes((vs as Vente[]) ?? []);
         setBandes((bs as Bande[]) ?? []);
         setClients((cs as { id: string; name: string }[]) ?? []);
+        const m = new Map<string, number>();
+        for (const p of (ps as { sale_id: string; amount: number }[]) ?? []) {
+            m.set(p.sale_id, (m.get(p.sale_id) ?? 0) + Number(p.amount));
+        }
+        setEncaisse(m);
     }, [ferme, supabase]);
 
     useEffect(() => {
@@ -73,6 +90,12 @@ export default function Ventes() {
     }, [charger]);
 
     const total = (Number(form.quantity) || 0) * (Number(form.unit_price) || 0);
+    const paye = form.amount_paid === "" ? total : Number(form.amount_paid) || 0;
+    const resteDu = Math.max(0, total - paye);
+    const totalACreancer = ventes.reduce(
+        (s, v) => s + Math.max(0, Number(v.total) - (encaisse.get(v.id) ?? 0)),
+        0
+    );
 
     async function vendre(e: React.FormEvent) {
         e.preventDefault();
@@ -147,7 +170,27 @@ export default function Ventes() {
 
     return (
         <div className="flex flex-col gap-4">
-            <h1 className="text-xl font-bold">Ventes et recettes</h1>
+            <div className="flex items-center justify-between">
+                <h1 className="text-xl font-bold">Ventes et créances</h1>
+            </div>
+
+            <div className="carte flex items-center justify-between">
+                <div>
+                    <p className="etiquette">Reste à encaisser</p>
+                    <p
+                        className={`text-2xl font-bold ${
+                            totalACreancer > 0 ? "text-amber-600" : "text-green-700"
+                        }`}
+                    >
+                        {formatMontant(totalACreancer)} F
+                    </p>
+                </div>
+                <p className="max-w-[45%] text-right text-xs text-slate-500">
+                    {totalACreancer > 0
+                        ? "Somme des ventes non encore encaissées."
+                        : "Toutes les ventes sont encaissées."}
+                </p>
+            </div>
 
             {peutEcrire && (
                 <form onSubmit={vendre} className="carte flex flex-col gap-3">
@@ -258,7 +301,7 @@ export default function Ventes() {
                     <div className="grid grid-cols-2 gap-3">
                         <label className="flex flex-col gap-1">
                             <span className="etiquette">
-                                Montant reçu (F) — total {formatMontant(total)} F
+                                Montant reçu (F)
                             </span>
                             <input
                                 type="number"
@@ -266,7 +309,7 @@ export default function Ventes() {
                                 inputMode="numeric"
                                 className="champ"
                                 value={form.amount_paid}
-                                placeholder={String(total || "")}
+                                placeholder={total > 0 ? String(total) : "0"}
                                 onChange={(e) =>
                                     setForm((f) => ({
                                         ...f,
@@ -274,6 +317,13 @@ export default function Ventes() {
                                     }))
                                 }
                             />
+                            <span className="text-xs text-slate-500">
+                                {resteDu > 0
+                                    ? `Reste dû : ${formatMontant(resteDu)} F`
+                                    : total > 0
+                                      ? "Totalement payé"
+                                      : ""}
+                            </span>
                         </label>
                         <label className="flex flex-col gap-1">
                             <span className="etiquette">Paiement</span>
@@ -317,22 +367,35 @@ export default function Ventes() {
                 )}
                 {ventes.map((v) => {
                     const bande = bandes.find((b) => b.id === v.batch_id);
+                    const payeV = encaisse.get(v.id) ?? 0;
+                    const du = Math.max(0, Number(v.total) - payeV);
                     return (
-                        <div key={v.id} className="carte flex items-center justify-between">
-                            <div>
-                                <p className="font-semibold">
-                                    {LABELS[v.product] ?? v.product} × {v.quantity}
-                                </p>
-                                <p className="text-sm text-slate-500">
-                                    {formatDate(v.sale_date)}
-                                    {bande ? ` · ${bande.code}` : ""}
-                                </p>
-                            </div>
-                            <div className="text-right">
-                                <p className="font-bold">{formatMontant(v.total)} F</p>
-                                <p className="text-xs text-slate-500">
-                                    {formatMontant(v.total)} F total
-                                </p>
+                        <div key={v.id} className="carte">
+                            <div className="flex items-center justify-between">
+                                <div>
+                                    <p className="font-semibold">
+                                        {LABELS[v.product] ?? v.product} ×{" "}
+                                        {v.quantity}
+                                    </p>
+                                    <p className="text-sm text-slate-500">
+                                        {formatDate(v.sale_date)}
+                                        {bande ? ` · ${bande.code}` : ""}
+                                    </p>
+                                </div>
+                                <div className="text-right">
+                                    <p className="font-bold">
+                                        {formatMontant(v.total)} F
+                                    </p>
+                                    <p
+                                        className={`text-xs font-medium ${
+                                            du > 0 ? "text-amber-600" : "text-green-700"
+                                        }`}
+                                    >
+                                        {du > 0
+                                            ? `Reste dû : ${formatMontant(du)} F`
+                                            : "Payé"}
+                                    </p>
+                                </div>
                             </div>
                         </div>
                     );

@@ -182,7 +182,23 @@ export default function Sante() {
                                 setForm((f) => ({ ...f, product: e.target.value }))
                             }
                             placeholder="Ex : Newcastle, Avishield IBD…"
+                            list="suggestions-produits-sante"
                         />
+                        <datalist id="suggestions-produits-sante">
+                            {[
+                                "Newcastle",
+                                "Avishield IBD",
+                                "AVI ND HB1+IB",
+                                "Aliseryl WS",
+                                "Amprolium",
+                                "Vigosine",
+                                "Enrovet",
+                                "ED3 ek + C",
+                                "Labicox",
+                            ].map((s) => (
+                                <option key={s} value={s} />
+                            ))}
+                        </datalist>
                     </label>
                     <div className="grid grid-cols-2 gap-3">
                         <label className="flex flex-col gap-1">

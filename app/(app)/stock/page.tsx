@@ -27,6 +27,8 @@ export default function Stock() {
 
     const [achat, setAchat] = useState({
         feed_id: "",
+        feed_name: "",
+        bag_weight: "50",
         bags: "",
         unit_price: "",
         amount_paid: "",
@@ -94,16 +96,56 @@ export default function Stock() {
             setErreur("Le montant payé dépasse le total.");
             return;
         }
+        setEnvoi(true);
+        let feedId = achat.feed_id;
+        try {
+            if (feedId === "nouveau") {
+                const nom = achat.feed_name.trim();
+                if (!nom) {
+                    setErreur("Nom de l'ingrédient obligatoire.");
+                    setEnvoi(false);
+                    return;
+                }
+                const { data: exist } = await supabase
+                    .from("feeds")
+                    .select("id")
+                    .eq("farm_id", ferme.id)
+                    .eq("name", nom)
+                    .maybeSingle();
+                if (exist) {
+                    feedId = exist.id;
+                } else {
+                    const { data: cree, error: errFeed } = await supabase
+                        .from("feeds")
+                        .insert({
+                            farm_id: ferme.id,
+                            name: nom,
+                            bag_weight_kg: Number(achat.bag_weight) || 50,
+                        })
+                        .select("id")
+                        .single();
+                    if (errFeed) throw errFeed;
+                    feedId = cree.id;
+                }
+            }
+        } catch (err) {
+            setErreur(
+                err instanceof Error
+                    ? err.message
+                    : "Création de l'ingrédient impossible."
+            );
+            setEnvoi(false);
+            return;
+        }
         const opId = crypto.randomUUID();
         const payload = {
-            feed_id: achat.feed_id,
+            feed_id: feedId,
             date: achat.date,
             bags: Number(achat.bags),
             unit_price: Number(achat.unit_price),
             amount_paid: paye,
             payment_method: achat.payment_method,
         };
-        setEnvoi(true);
         try {
             if (navigator.onLine) {
                 const { error } = await supabase.rpc("record_feed_purchase", {
@@ -135,7 +177,13 @@ export default function Stock() {
                     });
                 setMsg("Hors ligne : achat gardé sur ce téléphone.");
             }
-            setAchat((a) => ({ ...a, bags: "", unit_price: "", amount_paid: "" }));
+            setAchat((a) => ({
+                ...a,
+                bags: "",
+                unit_price: "",
+                amount_paid: "",
+                feed_name: "",
+            }));
             void charger();
         } catch (err) {
             setErreur(err instanceof Error ? err.message : "Enregistrement impossible.");
@@ -255,8 +303,59 @@ export default function Stock() {
                                     {a.name} ({a.bag_weight_kg} kg/sac)
                                 </option>
                             ))}
+                            <option value="nouveau">+ Nouvel aliment</option>
                         </select>
                     </label>
+                    {achat.feed_id === "nouveau" && (
+                        <div className="grid grid-cols-2 gap-3">
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">
+                                    Nom de l'ingrédient *
+                                </span>
+                                <input
+                                    className="champ"
+                                    value={achat.feed_name}
+                                    onChange={(e) =>
+                                        setAchat((a) => ({
+                                            ...a,
+                                            feed_name: e.target.value,
+                                        }))
+                                    }
+                                    placeholder="Ex : Maïs, Tourteau de soja…"
+                                    list="suggestions-aliments"
+                                />
+                                <datalist id="suggestions-aliments">
+                                    {[
+                                        "Maïs",
+                                        "Tourteau de soja",
+                                        "Son de blé",
+                                        "Coquillages",
+                                        "CMV",
+                                        "Provende pondeuse",
+                                    ].map((s) => (
+                                        <option key={s} value={s} />
+                                    ))}
+                                </datalist>
+                            </label>
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">
+                                    Poids du sac (kg)
+                                </span>
+                                <input
+                                    type="number"
+                                    min={1}
+                                    className="champ"
+                                    value={achat.bag_weight}
+                                    onChange={(e) =>
+                                        setAchat((a) => ({
+                                            ...a,
+                                            bag_weight: e.target.value,
+                                        }))
+                                    }
+                                />
+                            </label>
+                        </div>
+                    )}
                     <div className="grid grid-cols-2 gap-3">
                         <label className="flex flex-col gap-1">
                             <span className="etiquette">Nombre de sacs</span>
@@ -305,6 +404,14 @@ export default function Stock() {
                                     }))
                                 }
                             />
+                            {achat.amount_paid !== "" &&
+                                Number(achat.amount_paid) < totalAchat && (
+                                    <span className="text-xs text-slate-500">
+                                        Reste à payer :{" "}
+                                        {formatMontant(totalAchat - Number(achat.amount_paid))}{" "}
+                                        F
+                                    </span>
+                                )}
                         </label>
                         <label className="flex flex-col gap-1">
                             <span className="etiquette">Paiement</span>
