@@ -10,6 +10,7 @@ import {
     Wallet,
 } from "lucide-react";
 import { useFerme } from "@/lib/ferme";
+import Logo from "@/components/Logo";
 
 const NAV = [
     { href: "/tableau-de-bord", label: "Accueil", icon: Home },
@@ -28,9 +29,10 @@ export default function NavigationBas() {
 
     return (
         <>
-            <header className="sticky top-0 z-40 flex items-center justify-between bg-green-800 px-4 py-3 text-white">
+            <header className="sticky top-0 z-40 flex items-center gap-3 bg-green-800 px-4 py-2.5 text-white">
+                <Logo taille={34} />
                 <div className="min-w-0">
-                    <p className="truncate text-lg font-bold">
+                    <p className="truncate text-base font-bold leading-tight">
                         {ferme?.name ?? "AvicultPro"}
                     </p>
                     {role && (

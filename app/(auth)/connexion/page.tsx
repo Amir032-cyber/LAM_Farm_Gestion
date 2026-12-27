@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Egg, Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import Logo from "@/components/Logo";
 
 function LogoGoogle() {
     return (
@@ -105,8 +106,8 @@ export default function Connexion() {
     return (
         <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-6 p-6">
             <div className="flex flex-col items-center gap-3 text-center">
-                <div className="flex h-20 w-20 items-center justify-center rounded-3xl bg-green-700 text-white shadow-lg">
-                    <Egg size={40} strokeWidth={2.2} />
+                <div className="drop-shadow-md">
+                    <Logo taille={76} />
                 </div>
                 <div>
                     <h1 className="text-3xl font-bold text-green-800">

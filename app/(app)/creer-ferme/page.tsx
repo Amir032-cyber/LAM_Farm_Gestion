@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { aujourdHuiISO } from "@/lib/calculs";
+import Logo from "@/components/Logo";
 
 export default function CreerFerme() {
     const [nom, setNom] = useState("");
@@ -46,13 +47,16 @@ export default function CreerFerme() {
 
     return (
         <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-6 p-6">
-            <div>
-                <h1 className="text-2xl font-bold text-green-800">
-                    Créez votre ferme
-                </h1>
-                <p className="mt-1 text-slate-600">
-                    Quelques informations pour commencer.
-                </p>
+            <div className="flex items-center gap-3">
+                <Logo taille={48} />
+                <div>
+                    <h1 className="text-2xl font-bold text-green-800">
+                        Créez votre ferme
+                    </h1>
+                    <p className="mt-1 text-slate-600">
+                        Quelques informations pour commencer.
+                    </p>
+                </div>
             </div>
 
             <form onSubmit={creer} className="carte flex flex-col gap-4">
