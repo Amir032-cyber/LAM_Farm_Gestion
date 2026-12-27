@@ -1,12 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import Link from "next/link";
 import {
     AlertTriangle,
     BookOpen,
+    Coins,
     Egg,
+    HandCoins,
     Package,
+    Sparkles,
     Stethoscope,
     TrendingUp,
     Users,
@@ -25,10 +28,10 @@ import {
 import type { Bande, LogJournalier, StockVue } from "@/lib/types";
 
 const ACTIONS = [
-    { href: "/registre", label: "Registre", icon: BookOpen },
-    { href: "/ventes", label: "Vendre", icon: TrendingUp },
-    { href: "/stock", label: "Aliment", icon: Package },
-    { href: "/sante", label: "Soin", icon: Stethoscope },
+    { href: "/registre", label: "Registre", icon: BookOpen, teinte: "from-green-700 to-green-900" },
+    { href: "/ventes", label: "Vendre", icon: HandCoins, teinte: "from-amber-500 to-amber-600" },
+    { href: "/stock", label: "Aliment", icon: Package, teinte: "from-sky-600 to-sky-800" },
+    { href: "/sante", label: "Soin", icon: Stethoscope, teinte: "from-rose-500 to-rose-700" },
 ];
 
 function MiniCourbe({
@@ -59,6 +62,8 @@ function MiniCourbe({
             return `${x},${y}`;
         })
         .join(" ");
+    const aire = `${coords} ${w},${hauteur} 0,${hauteur}`;
+    const gradId = useId().replace(/:/g, "");
     return (
         <svg
             viewBox={`0 0 ${w} ${hauteur}`}
@@ -66,11 +71,20 @@ function MiniCourbe({
             className="w-full"
             style={{ height: hauteur }}
         >
+            <defs>
+                <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={couleur} stopOpacity="0.35" />
+                    <stop offset="100%" stopColor={couleur} stopOpacity="0.02" />
+                </linearGradient>
+            </defs>
+            <polygon points={aire} fill={`url(#${gradId})`} />
             <polyline
                 points={coords}
                 fill="none"
                 stroke={couleur}
                 strokeWidth="1.6"
+                strokeLinejoin="round"
+                strokeLinecap="round"
                 vectorEffect="non-scaling-stroke"
             />
         </svg>
@@ -326,6 +340,7 @@ export default function TableauDeBord() {
         label: string;
         valeur: string;
         icon: React.ReactNode;
+        chip: string;
         alerte?: boolean;
         sous?: string;
     }[] = [
@@ -335,16 +350,19 @@ export default function TableauDeBord() {
                       label: "Solde de caisse",
                       valeur: `${formatMontant(caisse)} F`,
                       icon: <Wallet size={18} />,
+                      chip: "bg-emerald-100 text-emerald-800",
                   },
                   {
                       label: "Recettes du mois",
                       valeur: `${formatMontant(recettesMois)} F`,
                       icon: <TrendingUp size={18} />,
+                      chip: "bg-green-100 text-green-800",
                   },
                   {
                       label: "Dépenses du mois",
                       valeur: `${formatMontant(depensesMois)} F`,
-                      icon: <Wallet size={18} />,
+                      icon: <Coins size={18} />,
+                      chip: "bg-rose-100 text-rose-700",
                   },
               ]
             : []),
@@ -352,11 +370,13 @@ export default function TableauDeBord() {
             label: "Effectif",
             valeur: String(effectifTotal),
             icon: <Users size={18} />,
+            chip: "bg-sky-100 text-sky-800",
         },
         {
             label: "Morts du jour",
             valeur: String(mortsJour),
             icon: <AlertTriangle size={18} />,
+            chip: "bg-red-100 text-red-700",
             alerte: mortsJour > 0,
             sous:
                 mortalitePct !== null
@@ -367,6 +387,7 @@ export default function TableauDeBord() {
             label: "Œufs du jour",
             valeur: String(oeufsJour),
             icon: <Egg size={18} />,
+            chip: "bg-amber-100 text-amber-800",
             sous:
                 deltaOeufs !== null
                     ? `${deltaOeufs >= 0 ? "▲" : "▼"} ${Math.abs(deltaOeufs)} vs sem. préc.`
@@ -375,17 +396,24 @@ export default function TableauDeBord() {
         {
             label: "Taux de ponte",
             valeur: tauxPonte === null ? "—" : `${tauxPonte.toFixed(0)} %`,
-            icon: <TrendingUp size={18} />,
+            icon: <Sparkles size={18} />,
+            chip: "bg-violet-100 text-violet-800",
             sous: "Objectif ≥ 90 %",
             alerte: tauxPonte !== null && tauxPonte < 80,
         },
-        { label: "Plateaux du jour", valeur: String(plateauxJour), icon: <Egg size={18} /> },
+        {
+            label: "Plateaux du jour",
+            valeur: String(plateauxJour),
+            icon: <Egg size={18} />,
+            chip: "bg-orange-100 text-orange-800",
+        },
         ...(peutVoirArgent
             ? [
                   {
                       label: "Créances",
                       valeur: `${formatMontant(creances)} F`,
-                      icon: <Wallet size={18} />,
+                      icon: <HandCoins size={18} />,
+                      chip: "bg-orange-100 text-orange-800",
                   },
               ]
             : []),
@@ -393,48 +421,67 @@ export default function TableauDeBord() {
             label: "Autonomie aliment",
             valeur: autonomie === null ? "—" : `${Math.floor(autonomie)} j`,
             icon: <Package size={18} />,
+            chip: "bg-lime-100 text-lime-800",
             alerte: autonomie !== null && autonomie < 5,
         },
     ];
 
     return (
         <div className="flex flex-col gap-4">
-            <div className="flex items-end justify-between">
-                <div>
-                    <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1 rounded-full bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-800">
-                            <span className="h-1.5 w-1.5 rounded-full bg-green-600" />
-                            En ligne
-                        </span>
+            <header className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-green-900 via-green-800 to-emerald-900 p-5 text-white shadow-lg">
+                <div className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-amber-400/20 blur-2xl" />
+                <div className="pointer-events-none absolute -bottom-14 -left-6 h-40 w-40 rounded-full bg-emerald-400/20 blur-2xl" />
+                <div className="relative flex items-start justify-between gap-3">
+                    <div>
+                        <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-xs font-semibold text-green-100 backdrop-blur">
+                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-300" />
+                                En ligne
+                            </span>
+                            <span className="text-xs font-medium capitalize text-green-200/80">
+                                {dateFR}
+                            </span>
+                        </div>
+                        {prenom && (
+                            <h1 className="mt-2 font-display text-3xl font-semibold">
+                                Bonjour {prenom}
+                            </h1>
+                        )}
+                        {ferme && (
+                            <p className="mt-0.5 text-sm text-green-200/90">
+                                {ferme.name}
+                                {ferme.location ? ` · ${ferme.location}` : ""}
+                            </p>
+                        )}
                     </div>
-                    <p className="mt-1 text-sm capitalize text-slate-500">{dateFR}</p>
-                    {prenom && (
-                        <h1 className="text-3xl font-semibold">Bonjour {prenom}</h1>
-                    )}
+                    <select
+                        className="champ w-auto! min-h-10! shrink-0 border-white/20 bg-white/10 text-white backdrop-blur [&>option]:text-slate-800"
+                        value={bandeSel}
+                        onChange={(e) => setBandeSel(e.target.value)}
+                    >
+                        <option value="toutes">Toutes les bandes</option>
+                        {bandes.map((b) => (
+                            <option key={b.id} value={b.id}>
+                                {b.code}
+                            </option>
+                        ))}
+                    </select>
                 </div>
-                <select
-                    className="champ w-auto! min-h-10!"
-                    value={bandeSel}
-                    onChange={(e) => setBandeSel(e.target.value)}
-                >
-                    <option value="toutes">Toutes les bandes</option>
-                    {bandes.map((b) => (
-                        <option key={b.id} value={b.id}>
-                            {b.code}
-                        </option>
-                    ))}
-                </select>
-            </div>
+            </header>
 
             <div className="grid grid-cols-2 gap-3">
                 {kpis.map((k) => (
                     <div
                         key={k.label}
-                        className={`carte flex flex-col gap-1 ${k.alerte ? "ring-2 ring-amber-400" : ""}`}
+                        className={`carte relative flex flex-col gap-1.5 overflow-hidden ${k.alerte ? "ring-2 ring-amber-400" : ""}`}
                     >
-                        <span className="flex items-center gap-1 text-slate-500">
+                        <span
+                            className={`flex h-9 w-9 items-center justify-center rounded-xl ${k.chip}`}
+                        >
                             {k.icon}
-                            <span className="text-xs font-medium">{k.label}</span>
+                        </span>
+                        <span className="text-xs font-medium text-slate-500">
+                            {k.label}
                         </span>
                         <span className="font-display text-2xl font-semibold text-slate-900">
                             {k.valeur}
@@ -457,13 +504,15 @@ export default function TableauDeBord() {
             </div>
 
             <div className="grid grid-cols-4 gap-2">
-                {ACTIONS.map(({ href, label, icon: Icon }) => (
+                {ACTIONS.map(({ href, label, icon: Icon, teinte }) => (
                     <Link
                         key={href}
                         href={href}
-                        className="flex flex-col items-center gap-1.5 rounded-2xl bg-white py-3 text-xs font-semibold text-slate-700 shadow-sm ring-1 ring-slate-200 active:bg-green-50"
+                        className="group flex flex-col items-center gap-1.5 rounded-2xl bg-white py-3 text-xs font-semibold text-slate-700 ring-1 ring-slate-200 transition active:scale-95"
                     >
-                        <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-green-700 text-white">
+                        <span
+                            className={`flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br ${teinte} text-white shadow-sm transition group-active:scale-95`}
+                        >
                             <Icon size={20} />
                         </span>
                         {label}
@@ -625,13 +674,13 @@ export default function TableauDeBord() {
                         <p className="mb-1 text-xs font-semibold text-slate-500">
                             Œufs collectés — 30 jours
                         </p>
-                        <MiniCourbe points={serieOeufs} couleur="#2e6b4f" />
+                        <MiniCourbe points={serieOeufs} couleur="#b45309" />
                     </div>
                     <div className="carte">
                         <p className="mb-1 text-xs font-semibold text-slate-500">
                             Mortalité — 30 jours
                         </p>
-                        <MiniCourbe points={serieMorts} couleur="#b3402f" />
+                        <MiniCourbe points={serieMorts} couleur="#dc2626" />
                     </div>
                 </section>
             )}

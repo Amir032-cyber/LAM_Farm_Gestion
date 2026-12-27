@@ -26,6 +26,10 @@ export interface Ferme {
     eggs_per_tray: number;
     opening_balance: number;
     opening_balance_date: string | null;
+    phone?: string | null;
+    address?: string | null;
+    rc_number?: string | null;
+    signature_path?: string | null;
     created_at: string;
 }
 
@@ -45,7 +49,7 @@ export interface MemberName {
 
 // ===== Messagerie =====
 export type TypeConversation = "direct" | "groupe";
-export type TypeMessage = "texte" | "image" | "video" | "fichier";
+export type TypeMessage = "texte" | "image" | "video" | "fichier" | "audio";
 
 export interface Conversation {
     id: string;

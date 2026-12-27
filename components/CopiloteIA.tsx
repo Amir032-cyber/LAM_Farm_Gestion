@@ -10,10 +10,17 @@ import {
 } from "lucide-react";
 import { useFerme } from "@/lib/ferme";
 
+interface Proposition {
+    id: string;
+    apercu: string;
+    etat: "en_attente" | "confirmee" | "refusee" | "erreur";
+}
+
 interface Message {
     role: "user" | "assistant";
     contenu: string;
     image?: string;
+    proposition?: Proposition;
 }
 
 /** Réduit une image à ≤ 1024 px et la convertit en data URL JPEG. */
@@ -92,16 +99,44 @@ export default function CopiloteIA() {
             });
             const data = (await res.json().catch(() => null)) as {
                 message?: string;
+                type?: string;
+                proposal_id?: string;
+                apercu?: string;
+                error?: { message?: string } | string;
             } | null;
-            setMessages((m) => [
-                ...m,
-                {
-                    role: "assistant",
-                    contenu:
-                        data?.message ??
-                        "Avicult IA n'a pas répondu. Réessayez ou utilisez les écrans.",
-                },
-            ]);
+
+            const proposalId = data?.proposal_id;
+            if (data?.type === "proposal" && proposalId) {
+                setMessages((m) => [
+                    ...m,
+                    {
+                        role: "assistant",
+                        contenu:
+                            data.apercu ??
+                            "Avicult IA propose une action. Confirmez pour l'exécuter.",
+                        proposition: {
+                            id: proposalId,
+                            apercu: data.apercu ?? "",
+                            etat: "en_attente",
+                        },
+                    },
+                ]);
+            } else {
+                const msgErr =
+                    typeof data?.error === "string"
+                        ? data.error
+                        : data?.error?.message;
+                setMessages((m) => [
+                    ...m,
+                    {
+                        role: "assistant",
+                        contenu:
+                            data?.message ??
+                            msgErr ??
+                            "Avicult IA n'a pas répondu. Réessayez ou utilisez les écrans.",
+                    },
+                ]);
+            }
         } catch {
             setMessages((m) => [
                 ...m,
@@ -113,6 +148,79 @@ export default function CopiloteIA() {
             ]);
         } finally {
             setEnvoi(false);
+        }
+    }
+
+    async function trancher(index: number, accepte: boolean) {
+        const msg = messages[index];
+        const prop = msg?.proposition;
+        if (!prop || prop.etat !== "en_attente") return;
+
+        if (!accepte) {
+            setMessages((m) =>
+                m.map((x, i) =>
+                    i === index && x.proposition
+                        ? {
+                              ...x,
+                              proposition: { ...x.proposition, etat: "refusee" },
+                          }
+                        : x
+                )
+            );
+            return;
+        }
+
+        setMessages((m) =>
+            m.map((x, i) =>
+                i === index && x.proposition
+                    ? {
+                          ...x,
+                          proposition: { ...x.proposition, etat: "en_attente" },
+                          contenu: "Exécution en cours…",
+                      }
+                    : x
+            )
+        );
+        try {
+            const res = await fetch("/api/assistant/confirm", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ proposalId: prop.id }),
+            });
+            const data = (await res.json().catch(() => null)) as {
+                error?: string;
+            } | null;
+            setMessages((m) =>
+                m.map((x, i) =>
+                    i === index && x.proposition
+                        ? {
+                              ...x,
+                              contenu: data?.error
+                                  ? `Action refusée : ${data.error}`
+                                  : "C'est fait ✅ — l'action a été enregistrée.",
+                              proposition: {
+                                  ...x.proposition,
+                                  etat: data?.error
+                                      ? "erreur"
+                                      : "confirmee",
+                              },
+                          }
+                        : x
+                )
+            );
+        } catch {
+            setMessages((m) =>
+                m.map((x, i) =>
+                    i === index && x.proposition
+                        ? {
+                              ...x,
+                              contenu:
+                                  "Connexion perdue pendant l'exécution. Vérifiez le registre avant de réessayer.",
+                              proposition: { ...x.proposition, etat: "erreur" },
+                          }
+                        : x
+                )
+            );
         }
     }
 
@@ -174,6 +282,41 @@ export default function CopiloteIA() {
                                     />
                                 )}
                                 {m.contenu}
+                                {m.proposition &&
+                                    m.proposition.etat === "en_attente" && (
+                                        <span className="mt-2 flex gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    void trancher(i, true)
+                                                }
+                                                className="rounded-lg bg-green-700 px-3 py-1.5 text-xs font-bold text-white"
+                                            >
+                                                Confirmer
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    void trancher(i, false)
+                                                }
+                                                className="rounded-lg bg-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700"
+                                            >
+                                                Refuser
+                                            </button>
+                                        </span>
+                                    )}
+                                {m.proposition &&
+                                    m.proposition.etat === "confirmee" && (
+                                        <span className="mt-1 block text-[11px] font-semibold text-green-700">
+                                            ✓ Confirmée et enregistrée
+                                        </span>
+                                    )}
+                                {m.proposition &&
+                                    m.proposition.etat === "refusee" && (
+                                        <span className="mt-1 block text-[11px] text-slate-500">
+                                            ✕ Refusée — rien n'a été enregistré
+                                        </span>
+                                    )}
                             </div>
                         ))}
                         {envoi && (

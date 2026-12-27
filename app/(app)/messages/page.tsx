@@ -5,8 +5,10 @@ import {
     ArrowLeft,
     File as FileIcon,
     MessageCircle,
+    Mic,
     Paperclip,
     Send,
+    Square,
     Users,
     X,
 } from "lucide-react";
@@ -53,7 +55,10 @@ export default function Messages() {
     const [envoi, setEnvoi] = useState(false);
     const [erreur, setErreur] = useState<string | null>(null);
     const [recherche, setRecherche] = useState("");
-    const [modal, setModal] = useState<"direct" | "groupe" | null>(null);
+    const [modal, setModal] = useState<"choix" | "direct" | "groupe" | null>(null);
+    const [enregistrement, setEnregistrement] = useState(false);
+    const mediaRecRef = useRef<MediaRecorder | null>(null);
+    const chunksRef = useRef<Blob[]>([]);
     const [nomGroupe, setNomGroupe] = useState("");
     const [membresChoisis, setMembresChoisis] = useState<Set<string>>(new Set());
     const [membreDirect, setMembreDirect] = useState("");
@@ -198,30 +203,33 @@ export default function Messages() {
     }, [supabase]);
 
     // ---------- Envoi ----------
-    async function envoyer() {
-        if (!active || !user || (!saisie.trim() && !fichier)) return;
+    async function envoyer(fichierAudio?: File) {
+        const aEnvoyer = fichierAudio ?? fichier;
+        if (!active || !user || (!saisie.trim() && !aEnvoyer)) return;
         setEnvoi(true);
         setErreur(null);
         try {
             let mediaPath: string | null = null;
             let mediaName: string | null = null;
-            if (fichier) {
-                const safe = fichier.name.replace(/[^\w.\-]+/g, "_");
+            if (aEnvoyer) {
+                const safe = (aEnvoyer.name || "fichier").replace(/[^\w.\-]+/g, "_");
                 mediaPath = `${ferme!.id}/${active.id}/${crypto.randomUUID()}-${safe}`;
                 const { error: upErr } = await supabase.storage
                     .from(BUCKET)
-                    .upload(mediaPath, fichier, {
-                        contentType: fichier.type || undefined,
+                    .upload(mediaPath, aEnvoyer, {
+                        contentType: aEnvoyer.type || undefined,
                     });
                 if (upErr) throw upErr;
-                mediaName = fichier.name;
+                mediaName = aEnvoyer.name;
             }
-            const kind = fichier
-                ? fichier.type.startsWith("video/")
+            const kind = aEnvoyer
+                ? aEnvoyer.type.startsWith("video/")
                     ? "video"
-                    : fichier.type.startsWith("image/")
+                    : aEnvoyer.type.startsWith("image/")
                       ? "image"
-                      : "fichier"
+                      : aEnvoyer.type.startsWith("audio/")
+                        ? "audio"
+                        : "fichier"
                 : "texte";
             const { error } = await supabase.from("messages").insert({
                 conversation_id: active.id,
@@ -241,6 +249,45 @@ export default function Messages() {
             );
         } finally {
             setEnvoi(false);
+        }
+    }
+
+    // ---------- Message vocal ----------
+    async function basculerEnregistrement() {
+        if (enregistrement) {
+            mediaRecRef.current?.stop();
+            return;
+        }
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                audio: true,
+            });
+            const rec = new MediaRecorder(stream);
+            chunksRef.current = [];
+            rec.ondataavailable = (e) => {
+                if (e.data.size > 0) chunksRef.current.push(e.data);
+            };
+            rec.onstop = () => {
+                stream.getTracks().forEach((t) => t.stop());
+                const blob = new Blob(chunksRef.current, {
+                    type: rec.mimeType || "audio/webm",
+                });
+                chunksRef.current = [];
+                setEnregistrement(false);
+                if (blob.size < 800) return;
+                const ext = blob.type.includes("mp4") ? "m4a" : "webm";
+                const f = new File([blob], `vocal-${Date.now()}.${ext}`, {
+                    type: blob.type,
+                });
+                void envoyer(f);
+            };
+            mediaRecRef.current = rec;
+            rec.start();
+            setEnregistrement(true);
+        } catch {
+            setErreur(
+                "Microphone inaccessible. Autorisez l'accès au micro dans le navigateur."
+            );
         }
     }
 
@@ -333,7 +380,7 @@ export default function Messages() {
                     <div className="flex items-center justify-between">
                         <h1 className="text-xl font-bold">Messages</h1>
                         <button
-                            onClick={() => setModal("direct")}
+                            onClick={() => setModal("choix")}
                             className="btn-primaire min-h-10! px-4! text-sm"
                         >
                             + Nouveau
@@ -360,7 +407,7 @@ export default function Messages() {
                                 les membres de votre ferme.
                             </p>
                             <button
-                                onClick={() => setModal("direct")}
+                                onClick={() => setModal("choix")}
                                 className="btn-primaire mt-2 min-h-10! px-4! text-sm"
                             >
                                 Commencer
@@ -402,7 +449,10 @@ export default function Messages() {
                                                           : c.dernier.kind ===
                                                               "video"
                                                             ? "Vidéo"
-                                                            : "Fichier"
+                                                            : c.dernier.kind ===
+                                                                "audio"
+                                                              ? "🎤 Message vocal"
+                                                              : "Fichier"
                                                     : "Pas encore de message"}
                                             </span>
                                         </span>
@@ -465,6 +515,9 @@ export default function Messages() {
                                         )}
                                         {m.kind === "video" && m.media_path && (
                                             <MediaVideo path={m.media_path} url={urlMedia} nom={m.media_name} />
+                                        )}
+                                        {m.kind === "audio" && m.media_path && (
+                                            <MediaAudio path={m.media_path} url={urlMedia} />
                                         )}
                                         {m.kind === "fichier" && m.media_path && (
                                             <MediaFichier path={m.media_path} url={urlMedia} nom={m.media_name} />
@@ -531,7 +584,7 @@ export default function Messages() {
                         <input
                             ref={fichierRef}
                             type="file"
-                            accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
+                            accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt"
                             className="hidden"
                             onChange={(e) => {
                                 const f = e.target.files?.[0] ?? null;
@@ -554,15 +607,46 @@ export default function Messages() {
                         >
                             <Paperclip size={20} />
                         </button>
+                        {enregistrement ? (
+                            <span className="flex items-center gap-2 rounded-full bg-red-50 px-3 text-xs font-semibold text-red-700">
+                                <span className="h-2 w-2 animate-ping rounded-full bg-red-500" />
+                                Enregistrement…
+                            </span>
+                        ) : null}
                         <input
                             value={saisie}
                             onChange={(e) => setSaisie(e.target.value)}
-                            placeholder="Message…"
+                            placeholder={
+                                enregistrement
+                                    ? "Parlez…"
+                                    : "Message…"
+                            }
+                            disabled={enregistrement}
                             className="champ min-h-11! flex-1"
                         />
                         <button
+                            type="button"
+                            onClick={() => void basculerEnregistrement()}
+                            aria-label={
+                                enregistrement
+                                    ? "Arrêter et envoyer le vocal"
+                                    : "Message vocal"
+                            }
+                            className={`min-h-11! w-11! shrink-0 px-0! ${
+                                enregistrement
+                                    ? "btn-danger"
+                                    : "btn-secondaire"
+                            }`}
+                        >
+                            {enregistrement ? (
+                                <Square size={16} />
+                            ) : (
+                                <Mic size={20} />
+                            )}
+                        </button>
+                        <button
                             type="submit"
-                            disabled={envoi || (!saisie.trim() && !fichier)}
+                            disabled={envoi || enregistrement || (!saisie.trim() && !fichier)}
                             className="btn-primaire min-h-11! w-11! shrink-0 px-0!"
                             aria-label="Envoyer"
                         >
@@ -576,6 +660,62 @@ export default function Messages() {
             {modal && (
                 <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center">
                     <div className="max-h-[80dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-4">
+                        {modal === "choix" ? (
+                            <>
+                                <div className="mb-3 flex items-center justify-between">
+                                    <p className="font-bold">Nouvelle discussion</p>
+                                    <button
+                                        onClick={() => setModal(null)}
+                                        aria-label="Fermer"
+                                        className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                                    >
+                                        <X size={20} />
+                                    </button>
+                                </div>
+                                <div className="flex flex-col gap-2">
+                                    <button
+                                        onClick={() => setModal("direct")}
+                                        className="flex items-center gap-3 rounded-xl bg-slate-50 px-4 py-4 text-left active:bg-slate-100"
+                                    >
+                                        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-green-800 text-white">
+                                            <MessageCircle size={20} />
+                                        </span>
+                                        <span>
+                                            <span className="block font-semibold">
+                                                Message direct
+                                            </span>
+                                            <span className="block text-xs text-slate-500">
+                                                Choisissez un membre de votre ferme
+                                            </span>
+                                        </span>
+                                    </button>
+                                    <button
+                                        onClick={() => setModal("groupe")}
+                                        className="flex items-center gap-3 rounded-xl bg-slate-50 px-4 py-4 text-left active:bg-slate-100"
+                                    >
+                                        <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-500 text-white">
+                                            <Users size={20} />
+                                        </span>
+                                        <span>
+                                            <span className="block font-semibold">
+                                                Nouveau groupe
+                                            </span>
+                                            <span className="block text-xs text-slate-500">
+                                                Nommez le groupe et cochez les membres
+                                            </span>
+                                        </span>
+                                    </button>
+                                </div>
+                                {autresMembres.length === 0 && (
+                                    <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs text-amber-800">
+                                        Vous êtes le seul membre : invitez des
+                                        collègues depuis Réglages → Membres pour
+                                        discuter avec eux.
+                                    </p>
+                                )}
+                            </>
+                        ) : (
+                        <>
                         <div className="mb-3 flex items-center justify-between">
                             <p className="font-bold">
                                 {modal === "direct"
@@ -683,6 +823,8 @@ export default function Messages() {
                                 ? "Ouvrir la discussion"
                                 : "Créer le groupe"}
                         </button>
+                        </>
+                        )}
                     </div>
                 </div>
             )}
@@ -741,6 +883,26 @@ function MediaVideo({
             controls
             className="mb-1 max-h-64 max-w-full rounded-lg"
             aria-label={nom ?? "Vidéo"}
+        />
+    );
+}
+
+function MediaAudio({
+    path,
+    url,
+}: {
+    path: string;
+    url: (p: string) => Promise<string>;
+}) {
+    const src = useMedia(path, url);
+    if (!src)
+        return <div className="h-10 w-44 animate-pulse rounded-lg bg-slate-200" />;
+    return (
+        <audio
+            src={src}
+            controls
+            preload="metadata"
+            className="mb-1 h-10 w-52 max-w-full"
         />
     );
 }

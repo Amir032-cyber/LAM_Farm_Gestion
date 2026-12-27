@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatDate } from "@/lib/calculs";
+import SignaturePad from "@/components/SignaturePad";
 import type { Membre, ProduitVente, RoleMembre } from "@/lib/types";
 
 const ROLES: { value: RoleMembre; label: string }[] = [
@@ -32,6 +33,12 @@ export default function Parametres() {
         default_price: "",
     });
     const [prixBrouillon, setPrixBrouillon] = useState<Record<string, string>>({});
+    const [entreprise, setEntreprise] = useState({
+        phone: "",
+        address: "",
+        rc_number: "",
+    });
+    const [signature, setSignature] = useState<string | null>(null);
 
     const estProprio = role === "proprietaire";
     const estGestionnaire = role === "gestionnaire";
@@ -106,6 +113,59 @@ export default function Parametres() {
     async function supprimerProduit(p: ProduitVente) {
         await supabase.from("products").delete().eq("id", p.id);
         void chargerProduits();
+    }
+
+    useEffect(() => {
+        if (!ferme) return;
+        setEntreprise({
+            phone: ferme.phone ?? "",
+            address: ferme.address ?? "",
+            rc_number: ferme.rc_number ?? "",
+        });
+        if (ferme.signature_path) {
+            void supabase.storage
+                .from("signatures")
+                .createSignedUrl(ferme.signature_path, 3600)
+                .then(({ data }) => setSignature(data?.signedUrl ?? null));
+        }
+    }, [ferme, supabase]);
+
+    async function enregistrerEntreprise(e: React.FormEvent) {
+        e.preventDefault();
+        if (!ferme) return;
+        setErreur(null);
+        let signaturePath = ferme.signature_path ?? null;
+        if (signature?.startsWith("data:image/")) {
+            const blob = await (await fetch(signature)).blob();
+            const chemin = `${ferme.id}/signature.png`;
+            const { error: upErr } = await supabase.storage
+                .from("signatures")
+                .upload(chemin, blob, {
+                    contentType: "image/png",
+                    upsert: true,
+                });
+            if (upErr) {
+                setErreur(upErr.message);
+                return;
+            }
+            signaturePath = chemin;
+            // Affiche l'aperçu local au lieu de recharger l'URL signée
+            setSignature(signature);
+        }
+        const { error } = await supabase
+            .from("farms")
+            .update({
+                phone: entreprise.phone.trim() || null,
+                address: entreprise.address.trim() || null,
+                rc_number: entreprise.rc_number.trim() || null,
+                signature_path: signaturePath,
+            })
+            .eq("id", ferme.id);
+        if (error) setErreur(error.message);
+        else {
+            setMsg("Coordonnées et signature enregistrées.");
+            await recharger();
+        }
     }
 
     const chargerAudit = useCallback(async () => {
@@ -283,6 +343,85 @@ export default function Parametres() {
                     )}
                 </form>
             </section>
+
+            {gereProduits && (
+                <section className="carte">
+                    <h2 className="mb-1 font-bold">Entreprise et reçus</h2>
+                    <p className="mb-3 text-sm text-slate-500">
+                        Ces informations apparaissent sur les reçus de vente
+                        remis aux clients.
+                    </p>
+                    <form
+                        onSubmit={enregistrerEntreprise}
+                        className="flex flex-col gap-3"
+                    >
+                        <div className="grid grid-cols-2 gap-2">
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">Téléphone</span>
+                                <input
+                                    className="champ"
+                                    value={entreprise.phone}
+                                    onChange={(e) =>
+                                        setEntreprise((x) => ({
+                                            ...x,
+                                            phone: e.target.value,
+                                        }))
+                                    }
+                                    placeholder="+226 00 00 00 00"
+                                />
+                            </label>
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">
+                                    N° registre (RC)
+                                </span>
+                                <input
+                                    className="champ"
+                                    value={entreprise.rc_number}
+                                    onChange={(e) =>
+                                        setEntreprise((x) => ({
+                                            ...x,
+                                            rc_number: e.target.value,
+                                        }))
+                                    }
+                                    placeholder="RC-2024-0001"
+                                />
+                            </label>
+                        </div>
+                        <label className="flex flex-col gap-1">
+                            <span className="etiquette">Adresse</span>
+                            <input
+                                className="champ"
+                                value={entreprise.address}
+                                onChange={(e) =>
+                                    setEntreprise((x) => ({
+                                        ...x,
+                                        address: e.target.value,
+                                    }))
+                                }
+                                placeholder="Quartier, ville, pays"
+                            />
+                        </label>
+                        {signature && !signature.startsWith("data:") && (
+                            <div>
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                    src={signature}
+                                    alt="Signature actuelle"
+                                    className="h-16 rounded-lg border border-slate-200 bg-white object-contain"
+                                />
+                                <p className="mt-1 text-xs text-slate-500">
+                                    Signature actuelle — redessinez ci-dessous
+                                    pour la remplacer.
+                                </p>
+                            </div>
+                        )}
+                        <SignaturePad onChange={setSignature} />
+                        <button type="submit" className="btn-primaire">
+                            Enregistrer
+                        </button>
+                    </form>
+                </section>
+            )}
 
             {gereProduits && (
                 <section className="carte">

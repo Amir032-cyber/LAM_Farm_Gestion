@@ -48,6 +48,7 @@ export default function Ventes() {
     const [produits, setProduits] = useState<ProduitVente[]>([]);
     const [clients, setClients] = useState<{ id: string; name: string }[]>([]);
     const [encaisse, setEncaisse] = useState<Map<string, number>>(new Map());
+    const [methodes, setMethodes] = useState<Map<string, string>>(new Map());
     const [form, setForm] = useState({
         product: "plateaux_oeufs",
         quantity: "",
@@ -96,7 +97,7 @@ export default function Ventes() {
                     .eq("farm_id", ferme.id),
                 supabase
                     .from("payments")
-                    .select("sale_id, amount")
+                    .select("sale_id, amount, payment_method")
                     .eq("farm_id", ferme.id),
                 supabase
                     .from("products")
@@ -109,10 +110,17 @@ export default function Ventes() {
         setBandes((bs as Bande[]) ?? []);
         setClients((cs as { id: string; name: string }[]) ?? []);
         const m = new Map<string, number>();
-        for (const p of (ps as { sale_id: string; amount: number }[]) ?? []) {
+        const meth = new Map<string, string>();
+        for (const p of (ps as {
+            sale_id: string;
+            amount: number;
+            payment_method: string;
+        }[]) ?? []) {
             m.set(p.sale_id, (m.get(p.sale_id) ?? 0) + Number(p.amount));
+            meth.set(p.sale_id, p.payment_method);
         }
         setEncaisse(m);
+        setMethodes(meth);
 
         // Première utilisation : proposer les produits standards
         let listeProduits = (pr as ProduitVente[]) ?? [];
@@ -243,6 +251,98 @@ export default function Ventes() {
         } finally {
             setEnvoi(false);
         }
+    }
+
+    const METHODES: Record<string, string> = {
+        especes: "Espèces",
+        mobile_money: "Mobile money",
+        virement: "Virement",
+        cheque: "Chèque",
+        depot_banque: "Dépôt banque",
+    };
+
+    function echapper(s: string) {
+        return s
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+    }
+
+    async function imprimerRecu(v: Vente) {
+        if (!ferme) return;
+        let signatureUrl = "";
+        if (ferme.signature_path) {
+            const { data } = await supabase.storage
+                .from("signatures")
+                .createSignedUrl(ferme.signature_path, 3600);
+            signatureUrl = data?.signedUrl ?? "";
+        }
+        const produit =
+            produits.find((p) => p.slug === v.product)?.label ??
+            LABELS[v.product] ??
+            v.product;
+        const client = clients.find((c) => c.id === v.customer_id)?.name;
+        const paye = encaisse.get(v.id) ?? 0;
+        const reste = Math.max(0, Number(v.total) - paye);
+        const unite =
+            produits.find((p) => p.slug === v.product)?.unit_label ?? "";
+        const transaction = `AVC-${v.id.slice(0, 8).toUpperCase()}`;
+
+        const html = `<!doctype html><html><head><meta charset="utf-8">
+<title>Reçu ${transaction}</title>
+<style>
+  body{font-family:Georgia,serif;max-width:80mm;margin:0 auto;padding:16px;color:#1a1a1a}
+  .entete{text-align:center;border-bottom:3px double #1d4a38;padding-bottom:10px}
+  h1{font-size:20px;margin:0;color:#1d4a38}
+  .sous{font-size:12px;color:#555}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13px}
+  td,th{padding:6px 4px;border-bottom:1px solid #ddd;text-align:left}
+  .droite{text-align:right}
+  .total{font-size:17px;font-weight:bold}
+  .signature{margin-top:24px;display:flex;justify-content:flex-end}
+  .signature img{height:56px}
+  .pied{text-align:center;font-size:11px;color:#777;margin-top:18px}
+  @media print{body{padding:0}}
+</style></head><body>
+<div class="entete">
+  <h1>${echapper(ferme.name)}</h1>
+  ${ferme.address ? `<div class="sous">${echapper(ferme.address)}</div>` : ""}
+  ${ferme.phone ? `<div class="sous">Tél : ${echapper(ferme.phone)}</div>` : ""}
+  ${ferme.rc_number ? `<div class="sous">RC : ${echapper(ferme.rc_number)}</div>` : ""}
+</div>
+<h2 style="text-align:center;font-size:15px;letter-spacing:2px">REÇU DE VENTE</h2>
+<table>
+  <tr><td>N° transaction</td><td class="droite"><b>${transaction}</b></td></tr>
+  <tr><td>Date</td><td class="droite">${formatDate(v.sale_date)}</td></tr>
+  <tr><td>Client</td><td class="droite">${echapper(client ?? "Comptant")}</td></tr>
+</table>
+<table>
+  <tr><th>Désignation</th><th class="droite">Qté</th><th class="droite">P.U.</th><th class="droite">Total</th></tr>
+  <tr>
+    <td>${echapper(produit)}${unite ? ` (${echapper(unite)})` : ""}</td>
+    <td class="droite">${v.quantity}</td>
+    <td class="droite">${formatMontant(v.unit_price)} F</td>
+    <td class="droite">${formatMontant(v.total)} F</td>
+  </tr>
+</table>
+<table>
+  <tr><td>Total</td><td class="droite total">${formatMontant(v.total)} F</td></tr>
+  <tr><td>Réglé (${METHODES[methodes.get(v.id) ?? ""] ?? ""})</td><td class="droite">${formatMontant(paye)} F</td></tr>
+  ${reste > 0 ? `<tr><td>Reste dû</td><td class="droite"><b>${formatMontant(reste)} F</b></td></tr>` : ""}
+</table>
+${signatureUrl ? `<div class="signature"><img src="${signatureUrl}" alt="Signature"></div>` : ""}
+<div class="pied">Reçu généré par AvicultPro — ${new Date().toLocaleString("fr-FR")}</div>
+<script>window.onload=()=>window.print()</script>
+</body></html>`;
+
+        const w = window.open("", "_blank", "width=420,height=640");
+        if (!w) {
+            setErreur("Autorisez les fenêtres pop-up pour imprimer le reçu.");
+            return;
+        }
+        w.document.write(html);
+        w.document.close();
     }
 
     async function voirPreuve(chemin: string) {
@@ -537,6 +637,12 @@ export default function Ventes() {
                                             ? `Reste dû : ${formatMontant(du)} F`
                                             : "Payé"}
                                     </p>
+                                    <button
+                                        onClick={() => void imprimerRecu(v)}
+                                        className="mt-1 text-xs font-semibold text-green-800 underline"
+                                    >
+                                        🧾 Imprimer le reçu
+                                    </button>
                                 </div>
                             </div>
                         </div>
