@@ -61,6 +61,9 @@ export default function Journal() {
     const [erreur, setErreur] = useState<string | null>(null);
     const [annulation, setAnnulation] = useState<EcritureJournal | null>(null);
     const [motif, setMotif] = useState("");
+    const [filtreType, setFiltreType] = useState<"tout" | "recette" | "depense">("tout");
+    const [filtreCat, setFiltreCat] = useState("toutes");
+    const [recherche, setRecherche] = useState("");
 
     const peutEcrire =
         role === "proprietaire" ||
@@ -84,6 +87,26 @@ export default function Journal() {
     useEffect(() => {
         void charger();
     }, [charger]);
+
+    const ecrituresFiltrees = useMemo(
+        () =>
+            ecritures.filter((e) => {
+                if (filtreType !== "tout" && e.direction !== filtreType) return false;
+                if (filtreCat !== "toutes" && e.category !== filtreCat) return false;
+                if (
+                    recherche &&
+                    !e.label.toLowerCase().includes(recherche.toLowerCase())
+                )
+                    return false;
+                return true;
+            }),
+        [ecritures, filtreType, filtreCat, recherche]
+    );
+
+    const categoriesDisponibles = useMemo(
+        () => [...new Set(ecritures.map((e) => e.category))],
+        [ecritures]
+    );
 
     const totaux = useMemo(() => {
         let recettes = 0;
@@ -148,7 +171,7 @@ export default function Journal() {
             ["Date", "Libellé", "Recettes", "Dépenses", "Solde", "Catégorie"]
                 .map(antiFormule)
                 .join(";"),
-            ...ecritures.map((e) =>
+            ...ecrituresFiltrees.map((e) =>
                 [
                     e.entry_date,
                     antiFormule(e.label),
@@ -205,6 +228,42 @@ export default function Journal() {
                 </div>
             </div>
 
+            <div className="carte flex flex-col gap-2">
+                <div className="grid grid-cols-2 gap-2">
+                    <select
+                        className="champ min-h-10!"
+                        value={filtreType}
+                        onChange={(e) =>
+                            setFiltreType(
+                                e.target.value as "tout" | "recette" | "depense"
+                            )
+                        }
+                    >
+                        <option value="tout">Tout</option>
+                        <option value="recette">Recettes</option>
+                        <option value="depense">Dépenses</option>
+                    </select>
+                    <select
+                        className="champ min-h-10!"
+                        value={filtreCat}
+                        onChange={(e) => setFiltreCat(e.target.value)}
+                    >
+                        <option value="toutes">Catégories</option>
+                        {categoriesDisponibles.map((c) => (
+                            <option key={c} value={c}>
+                                {LABELS[c] ?? c}
+                            </option>
+                        ))}
+                    </select>
+                </div>
+                <input
+                    className="champ min-h-10!"
+                    placeholder="Rechercher un libellé…"
+                    value={recherche}
+                    onChange={(e) => setRecherche(e.target.value)}
+                />
+            </div>
+
             <div className="carte flex gap-2">
                 <input
                     type="date"
@@ -233,7 +292,7 @@ export default function Journal() {
                         </tr>
                     </thead>
                     <tbody>
-                        {ecritures.length === 0 && (
+                        {ecrituresFiltrees.length === 0 && (
                             <tr>
                                 <td
                                     colSpan={peutEcrire ? 6 : 5}
@@ -243,7 +302,7 @@ export default function Journal() {
                                 </td>
                             </tr>
                         )}
-                        {ecritures.map((e) => (
+                        {ecrituresFiltrees.map((e) => (
                             <tr
                                 key={e.id}
                                 className={`border-b border-slate-100 ${

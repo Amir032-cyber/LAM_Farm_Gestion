@@ -9,12 +9,14 @@ import {
     type ReactNode,
 } from "react";
 import { createClient } from "@/lib/supabase/client";
+import type { User } from "@supabase/supabase-js";
 import type { Ferme, Membre, RoleMembre } from "@/lib/types";
 
 interface ContexteFerme {
     ferme: Ferme | null;
     role: RoleMembre | null;
     membres: Membre[];
+    user: User | null;
     chargement: boolean;
     peutVoirArgent: boolean;
     recharger: () => Promise<void>;
@@ -24,6 +26,7 @@ const Ctx = createContext<ContexteFerme>({
     ferme: null,
     role: null,
     membres: [],
+    user: null,
     chargement: true,
     peutVoirArgent: false,
     recharger: async () => {},
@@ -33,6 +36,7 @@ export function FermeProvider({ children }: { children: ReactNode }) {
     const [ferme, setFerme] = useState<Ferme | null>(null);
     const [role, setRole] = useState<RoleMembre | null>(null);
     const [membres, setMembres] = useState<Membre[]>([]);
+    const [user, setUser] = useState<User | null>(null);
     const [chargement, setChargement] = useState(true);
     const supabase = createClient();
 
@@ -41,6 +45,7 @@ export function FermeProvider({ children }: { children: ReactNode }) {
         const {
             data: { user },
         } = await supabase.auth.getUser();
+        setUser(user ?? null);
         if (!user) {
             setFerme(null);
             setRole(null);
@@ -87,7 +92,7 @@ export function FermeProvider({ children }: { children: ReactNode }) {
 
     return (
         <Ctx.Provider
-            value={{ ferme, role, membres, chargement, peutVoirArgent, recharger }}
+            value={{ ferme, role, membres, user, chargement, peutVoirArgent, recharger }}
         >
             {children}
         </Ctx.Provider>
