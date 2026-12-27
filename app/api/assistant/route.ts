@@ -39,13 +39,20 @@ export async function POST(req: Request) {
         });
         const data = await res.json().catch(() => null);
         if (data === null) {
+            let hote = "?";
+            try {
+                hote = new URL(workerUrl).host;
+            } catch {
+                /* ignore */
+            }
             console.error(
                 "Avicult IA : réponse non-JSON du Worker",
-                res.status
+                res.status,
+                workerUrl
             );
             return NextResponse.json(
                 {
-                    message: `Avicult IA a renvoyé une réponse invalide (HTTP ${res.status}). Réessayez dans un instant.`,
+                    message: `Avicult IA a renvoyé une réponse invalide (HTTP ${res.status} depuis ${hote}). Réessayez dans un instant.`,
                 },
                 { status: 502 }
             );
