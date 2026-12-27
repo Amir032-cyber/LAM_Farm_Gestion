@@ -1,0 +1,469 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
+import { useFerme } from "@/lib/ferme";
+import { antiFormule, formatDate, formatMontant } from "@/lib/calculs";
+import type { EcritureJournal } from "@/lib/types";
+
+const CATEGORIES_DEPENSE = [
+    "achat_poussins",
+    "aliment",
+    "veterinaire",
+    "outillage",
+    "salaire",
+    "divers",
+    "apport",
+    "retrait",
+];
+const CATEGORIES_RECETTE = [
+    "vente_oeufs",
+    "vente_plateaux",
+    "vente_volailles",
+    "vente_fumier",
+    "divers",
+];
+
+const LABELS: Record<string, string> = {
+    achat_poussins: "Achat de poussins",
+    aliment: "Aliment",
+    veterinaire: "Vétérinaire / santé",
+    outillage: "Outillage",
+    salaire: "Salaire",
+    vente_oeufs: "Vente d'œufs",
+    vente_plateaux: "Vente de plateaux",
+    vente_volailles: "Vente de volailles",
+    vente_fumier: "Vente de fumier",
+    apport: "Apport du propriétaire",
+    retrait: "Retrait du propriétaire",
+    divers: "Divers",
+};
+
+export default function Journal() {
+    const { ferme, role, peutVoirArgent } = useFerme();
+    const supabase = createClient();
+    const [ecritures, setEcritures] = useState<EcritureJournal[]>([]);
+    const [debut, setDebut] = useState(() => {
+        const d = new Date();
+        d.setDate(1);
+        return d.toISOString().slice(0, 10);
+    });
+    const [fin, setFin] = useState(() => new Date().toISOString().slice(0, 10));
+    const [form, setForm] = useState({
+        direction: "depense" as "recette" | "depense",
+        label: "",
+        category: "divers",
+        amount: "",
+        method: "especes",
+        date: new Date().toISOString().slice(0, 10),
+    });
+    const [msg, setMsg] = useState<string | null>(null);
+    const [erreur, setErreur] = useState<string | null>(null);
+    const [annulation, setAnnulation] = useState<EcritureJournal | null>(null);
+    const [motif, setMotif] = useState("");
+
+    const peutEcrire =
+        role === "proprietaire" ||
+        role === "gestionnaire" ||
+        role === "comptable";
+
+    const charger = useCallback(async () => {
+        if (!ferme || !peutVoirArgent) return;
+        const { data } = await supabase
+            .from("v_journal_balance")
+            .select("*")
+            .eq("farm_id", ferme.id)
+            .gte("entry_date", debut)
+            .lte("entry_date", fin)
+            .order("entry_date")
+            .order("created_at")
+            .order("id");
+        setEcritures((data as EcritureJournal[]) ?? []);
+    }, [ferme, supabase, debut, fin, peutVoirArgent]);
+
+    useEffect(() => {
+        void charger();
+    }, [charger]);
+
+    const totaux = useMemo(() => {
+        let recettes = 0;
+        let depenses = 0;
+        for (const e of ecritures) {
+            if (e.direction === "recette") recettes += Number(e.amount);
+            else depenses += Number(e.amount);
+        }
+        return { recettes, depenses, solde: recettes - depenses };
+    }, [ecritures]);
+
+    async function ajouter(e: React.FormEvent) {
+        e.preventDefault();
+        if (!ferme) return;
+        setErreur(null);
+        setMsg(null);
+        const montant = Number(form.amount);
+        if (!form.label.trim() || !Number.isInteger(montant) || montant <= 0) {
+            setErreur("Libellé et montant entier positif obligatoires.");
+            return;
+        }
+        const { error } = await supabase.rpc("record_journal_entry", {
+            p_op: crypto.randomUUID(),
+            p_farm: ferme.id,
+            p_date: form.date,
+            p_label: form.label.trim(),
+            p_category: form.category,
+            p_direction: form.direction,
+            p_amount: montant,
+            p_method: form.method,
+            p_batch: null,
+            p_attachment: null,
+        });
+        if (error) {
+            setErreur(error.message);
+            return;
+        }
+        setMsg("Écriture enregistrée.");
+        setForm((f) => ({ ...f, label: "", amount: "" }));
+        void charger();
+    }
+
+    async function confirmerAnnulation() {
+        if (!ferme || !annulation || !motif.trim()) return;
+        const { error } = await supabase.rpc("cancel_entry", {
+            p_op: crypto.randomUUID(),
+            p_entry: annulation.id,
+            p_reason: motif.trim(),
+        });
+        if (error) {
+            setErreur(error.message);
+            return;
+        }
+        setAnnulation(null);
+        setMotif("");
+        setMsg("Écriture annulée (contre-passation créée).");
+        void charger();
+    }
+
+    function exporterCsv() {
+        const lignes = [
+            ["Date", "Libellé", "Recettes", "Dépenses", "Solde", "Catégorie"]
+                .map(antiFormule)
+                .join(";"),
+            ...ecritures.map((e) =>
+                [
+                    e.entry_date,
+                    antiFormule(e.label),
+                    e.direction === "recette" ? e.amount : "",
+                    e.direction === "depense" ? e.amount : "",
+                    e.balance ?? "",
+                    e.category,
+                ].join(";")
+            ),
+        ];
+        const blob = new Blob(["﻿" + lignes.join("\n")], {
+            type: "text/csv;charset=utf-8",
+        });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `journal-${debut}_${fin}.csv`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+    }
+
+    if (!peutVoirArgent) {
+        return (
+            <p className="carte text-slate-700">
+                Votre rôle ne donne pas accès à la comptabilité.
+            </p>
+        );
+    }
+
+    return (
+        <div className="flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+                <h1 className="text-xl font-bold">Journal des recettes et dépenses</h1>
+                <button onClick={exporterCsv} className="btn-secondaire min-h-10! px-3! text-sm">
+                    Exporter CSV
+                </button>
+            </div>
+
+            <div className="carte grid grid-cols-3 gap-2 text-center">
+                <div>
+                    <p className="etiquette">Recettes</p>
+                    <p className="font-bold text-green-700">
+                        {formatMontant(totaux.recettes)} F
+                    </p>
+                </div>
+                <div>
+                    <p className="etiquette">Dépenses</p>
+                    <p className="font-bold text-red-700">
+                        {formatMontant(totaux.depenses)} F
+                    </p>
+                </div>
+                <div>
+                    <p className="etiquette">Solde</p>
+                    <p className="font-bold">{formatMontant(totaux.solde)} F</p>
+                </div>
+            </div>
+
+            <div className="carte flex gap-2">
+                <input
+                    type="date"
+                    className="champ min-h-10!"
+                    value={debut}
+                    onChange={(e) => setDebut(e.target.value)}
+                />
+                <input
+                    type="date"
+                    className="champ min-h-10!"
+                    value={fin}
+                    onChange={(e) => setFin(e.target.value)}
+                />
+            </div>
+
+            <div className="carte overflow-x-auto">
+                <table className="w-full min-w-[560px] text-sm">
+                    <thead>
+                        <tr className="border-b border-slate-200 text-left text-xs uppercase text-slate-500">
+                            <th className="py-2 pr-2">Date</th>
+                            <th className="py-2 pr-2">Libellé</th>
+                            <th className="py-2 pr-2 text-right">Recette</th>
+                            <th className="py-2 pr-2 text-right">Dépense</th>
+                            <th className="py-2 text-right">Solde</th>
+                            {peutEcrire && <th className="py-2" />}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {ecritures.length === 0 && (
+                            <tr>
+                                <td
+                                    colSpan={peutEcrire ? 6 : 5}
+                                    className="py-4 text-center text-slate-500"
+                                >
+                                    Aucune écriture sur la période.
+                                </td>
+                            </tr>
+                        )}
+                        {ecritures.map((e) => (
+                            <tr
+                                key={e.id}
+                                className={`border-b border-slate-100 ${
+                                    e.reverses_id ? "text-slate-400 italic" : ""
+                                }`}
+                            >
+                                <td className="py-2 pr-2 whitespace-nowrap">
+                                    {formatDate(e.entry_date)}
+                                </td>
+                                <td className="py-2 pr-2">
+                                    {e.label}
+                                    {e.reverses_id && (
+                                        <span className="ml-1 text-xs">
+                                            (annulation)
+                                        </span>
+                                    )}
+                                    {e.reason && (
+                                        <span className="block text-xs text-slate-500">
+                                            motif : {e.reason}
+                                        </span>
+                                    )}
+                                </td>
+                                <td className="py-2 pr-2 text-right text-green-700">
+                                    {e.direction === "recette"
+                                        ? formatMontant(e.amount)
+                                        : ""}
+                                </td>
+                                <td className="py-2 pr-2 text-right text-red-700">
+                                    {e.direction === "depense"
+                                        ? formatMontant(e.amount)
+                                        : ""}
+                                </td>
+                                <td className="py-2 text-right font-medium">
+                                    {formatMontant(e.balance)} F
+                                </td>
+                                {peutEcrire && (
+                                    <td className="py-2 pl-2 text-right">
+                                        {!e.reverses_id && (
+                                            <button
+                                                onClick={() => setAnnulation(e)}
+                                                className="text-xs font-semibold text-red-700 underline"
+                                            >
+                                                Annuler
+                                            </button>
+                                        )}
+                                    </td>
+                                )}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+
+            {peutEcrire && (
+                <form onSubmit={ajouter} className="carte flex flex-col gap-3">
+                    <p className="font-bold">Nouvelle écriture</p>
+                    <div className="grid grid-cols-2 gap-2">
+                        {(["depense", "recette"] as const).map((d) => (
+                            <button
+                                key={d}
+                                type="button"
+                                onClick={() => {
+                                    setForm((f) => ({
+                                        ...f,
+                                        direction: d,
+                                        category: d === "depense" ? "divers" : "divers",
+                                    }));
+                                }}
+                                className={`btn ${form.direction === d ? "btn-primaire" : "btn-secondaire"}`}
+                            >
+                                {d === "depense" ? "Dépense" : "Recette"}
+                            </button>
+                        ))}
+                    </div>
+                    <label className="flex flex-col gap-1">
+                        <span className="etiquette">Libellé</span>
+                        <input
+                            required
+                            className="champ"
+                            value={form.label}
+                            onChange={(e) =>
+                                setForm((f) => ({ ...f, label: e.target.value }))
+                            }
+                            placeholder="Ex : Achat de 20 sacs de provende"
+                        />
+                    </label>
+                    <div className="grid grid-cols-2 gap-3">
+                        <label className="flex flex-col gap-1">
+                            <span className="etiquette">Catégorie</span>
+                            <select
+                                className="champ"
+                                value={form.category}
+                                onChange={(e) =>
+                                    setForm((f) => ({
+                                        ...f,
+                                        category: e.target.value,
+                                    }))
+                                }
+                            >
+                                {(form.direction === "depense"
+                                    ? CATEGORIES_DEPENSE
+                                    : CATEGORIES_RECETTE
+                                ).map((c) => (
+                                    <option key={c} value={c}>
+                                        {LABELS[c] ?? c}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        <label className="flex flex-col gap-1">
+                            <span className="etiquette">Montant (F)</span>
+                            <input
+                                required
+                                type="number"
+                                min={1}
+                                inputMode="numeric"
+                                className="champ"
+                                value={form.amount}
+                                onChange={(e) =>
+                                    setForm((f) => ({
+                                        ...f,
+                                        amount: e.target.value,
+                                    }))
+                                }
+                            />
+                        </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                        <label className="flex flex-col gap-1">
+                            <span className="etiquette">Mode de paiement</span>
+                            <select
+                                className="champ"
+                                value={form.method}
+                                onChange={(e) =>
+                                    setForm((f) => ({
+                                        ...f,
+                                        method: e.target.value,
+                                    }))
+                                }
+                            >
+                                <option value="especes">Espèces</option>
+                                <option value="mobile_money">Mobile money</option>
+                                <option value="virement">Virement</option>
+                                <option value="cheque">Chèque</option>
+                            </select>
+                        </label>
+                        <label className="flex flex-col gap-1">
+                            <span className="etiquette">Date</span>
+                            <input
+                                type="date"
+                                className="champ"
+                                value={form.date}
+                                onChange={(e) =>
+                                    setForm((f) => ({
+                                        ...f,
+                                        date: e.target.value,
+                                    }))
+                                }
+                            />
+                        </label>
+                    </div>
+
+                    {erreur && (
+                        <p className="rounded-xl bg-red-50 p-3 text-sm font-medium text-red-800">
+                            {erreur}
+                        </p>
+                    )}
+                    {msg && (
+                        <p className="rounded-xl bg-green-50 p-3 text-sm font-medium text-green-800">
+                            {msg}
+                        </p>
+                    )}
+                    <button type="submit" className="btn-primaire">
+                        Enregistrer l'écriture
+                    </button>
+                </form>
+            )}
+
+            {annulation && (
+                <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center">
+                    <div className="w-full max-w-md rounded-2xl bg-white p-4">
+                        <p className="font-bold">Annuler cette écriture ?</p>
+                        <p className="mt-1 text-sm text-slate-600">
+                            {formatDate(annulation.entry_date)} —{" "}
+                            {annulation.label} — {formatMontant(annulation.amount)} F
+                        </p>
+                        <p className="mt-2 text-sm text-slate-600">
+                            Une écriture inverse sera créée. L'originale reste
+                            visible.
+                        </p>
+                        <label className="mt-3 flex flex-col gap-1">
+                            <span className="etiquette">Motif (obligatoire)</span>
+                            <input
+                                className="champ"
+                                value={motif}
+                                onChange={(e) => setMotif(e.target.value)}
+                                placeholder="Ex : erreur de montant"
+                            />
+                        </label>
+                        <div className="mt-4 flex gap-2">
+                            <button
+                                onClick={() => {
+                                    setAnnulation(null);
+                                    setMotif("");
+                                }}
+                                className="btn-secondaire flex-1"
+                            >
+                                Retour
+                            </button>
+                            <button
+                                onClick={confirmerAnnulation}
+                                disabled={!motif.trim()}
+                                className="btn-danger flex-1"
+                            >
+                                Annuler l'écriture
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}

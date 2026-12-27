@@ -1,0 +1,20 @@
+name = "lam-ai-worker"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+# IA : Workers AI + AI Gateway (ajuster le modèle après test qualité français)
+[ai]
+binding = "AI"
+
+# Tâches planifiées : bilan du soir, semaine, mois, année
+# (heures UTC — ajuster selon le fuseau de la ferme)
+[triggers]
+crons = ["0 20 * * *", "0 6 * * MON", "0 6 1 * *", "0 6 2 1 *"]
+
+[vars]
+SUPABASE_URL = "https://VOTRE-PROJET.supabase.co"
+AI_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+
+# Secrets à définir : npx wrangler secret put SUPABASE_ANON_KEY
+#                   npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY

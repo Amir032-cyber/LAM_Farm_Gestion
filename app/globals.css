@@ -1,26 +1,127 @@
 @import "tailwindcss";
 
+@theme {
+    --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+    --background: #f8fafc;
+    --foreground: #0f172a;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+    background: var(--background);
+    color: var(--foreground);
+    /* Contraste élevé pour une utilisation en plein soleil */
+    font-family: var(--font-sans);
+}
+
+/* Cibles tactiles ≥ 48 px */
+.btn {
+    display: inline-flex;
+    min-height: 3rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    padding: 0.75rem 1rem;
+    font-size: 1rem;
+    font-weight: 600;
+    transition: background-color 0.15s;
+}
+.btn:disabled {
+    opacity: 0.5;
+}
+.btn-primaire {
+    display: inline-flex;
+    min-height: 3rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    padding: 0.75rem 1rem;
+    font-size: 1rem;
+    font-weight: 600;
+    background: #15803d;
+    color: #fff;
+    transition: background-color 0.15s;
+}
+.btn-primaire:hover {
+    background: #166534;
+}
+.btn-primaire:disabled {
+    opacity: 0.5;
+}
+.btn-secondaire {
+    display: inline-flex;
+    min-height: 3rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    padding: 0.75rem 1rem;
+    font-size: 1rem;
+    font-weight: 600;
+    background: #fff;
+    color: #1e293b;
+    box-shadow: inset 0 0 0 1px #cbd5e1;
+    transition: background-color 0.15s;
+}
+.btn-secondaire:hover {
+    background: #f8fafc;
+}
+.btn-secondaire:disabled {
+    opacity: 0.5;
+}
+.btn-danger {
+    display: inline-flex;
+    min-height: 3rem;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 0.75rem;
+    padding: 0.75rem 1rem;
+    font-size: 1rem;
+    font-weight: 600;
+    background: #b91c1c;
+    color: #fff;
+    transition: background-color 0.15s;
+}
+.btn-danger:hover {
+    background: #991b1b;
+}
+.btn-danger:disabled {
+    opacity: 0.5;
+}
+
+.champ {
+    min-height: 3rem;
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid #cbd5e1;
+    background: #fff;
+    padding: 0.75rem 1rem;
+    font-size: 1rem;
+    color: #0f172a;
+    outline: none;
+}
+.champ:focus {
+    border-color: #16a34a;
+    box-shadow: 0 0 0 2px #bbf7d0;
+}
+
+.carte {
+    border-radius: 1rem;
+    background: #fff;
+    padding: 1rem;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+    box-shadow: 0 0 0 1px #e2e8f0;
+}
+
+.etiquette {
+    font-size: 0.875rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.025em;
+    color: #64748b;
 }

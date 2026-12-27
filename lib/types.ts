@@ -1,0 +1,128 @@
+// Types partagés — reflètent supabase/migrations/0001_init.sql
+
+export type RoleMembre =
+    | "proprietaire"
+    | "gestionnaire"
+    | "veterinaire"
+    | "comptable"
+    | "ouvrier";
+
+export type StatutBande = "active" | "terminee" | "vendue";
+export type TypeBande = "pondeuses" | "chair" | "poussins";
+export type ModePaiement = "especes" | "mobile_money" | "virement" | "cheque";
+
+export interface Ferme {
+    id: string;
+    name: string;
+    location: string | null;
+    image_path: string | null;
+    owner_id: string;
+    currency: string;
+    eggs_per_tray: number;
+    opening_balance: number;
+    opening_balance_date: string | null;
+    created_at: string;
+}
+
+export interface Membre {
+    farm_id: string;
+    user_id: string;
+    role: RoleMembre;
+    status: "invited" | "active" | "revoked";
+}
+
+export interface Bande {
+    id: string;
+    farm_id: string;
+    code: string;
+    kind: TypeBande;
+    breed: string | null;
+    arrival_date: string;
+    age_days_at_arrival: number;
+    initial_count: number;
+    purchase_total: number;
+    supplier_id: string | null;
+    status: StatutBande;
+    closed_at: string | null;
+    created_at: string;
+}
+
+export interface LogJournalier {
+    id: string;
+    farm_id: string;
+    batch_id: string;
+    log_date: string;
+    dead_morning: number;
+    dead_evening: number;
+    feed_id: string | null;
+    feed_kg: number;
+    water_l: number | null;
+    eggs_collected: number;
+    eggs_broken: number;
+    note: string | null;
+    observation_ia: string | null;
+    created_by: string;
+    created_at: string;
+}
+
+export interface EcritureJournal {
+    id: string;
+    farm_id: string;
+    batch_id: string | null;
+    entry_date: string;
+    label: string;
+    category: string;
+    direction: "recette" | "depense";
+    amount: number;
+    payment_method: ModePaiement;
+    attachment_path: string | null;
+    reverses_id: string | null;
+    reason: string | null;
+    created_by: string;
+    created_at: string;
+    balance?: number;
+}
+
+export interface Aliment {
+    id: string;
+    farm_id: string;
+    name: string;
+    bag_weight_kg: number;
+}
+
+export interface StockVue {
+    feed_id: string;
+    name: string;
+    bag_weight_kg: number;
+    stock_kg: number;
+}
+
+export interface Vente {
+    id: string;
+    farm_id: string;
+    customer_id: string | null;
+    batch_id: string | null;
+    sale_date: string;
+    product: string;
+    quantity: number;
+    unit_price: number;
+    total: number;
+    due_date: string | null;
+    cancelled_at: string | null;
+}
+
+export interface Soin {
+    id: string;
+    farm_id: string;
+    batch_id: string;
+    done_at: string;
+    kind: "vaccin" | "traitement" | "vitamine" | "desinfection";
+    product: string;
+    lot_number: string | null;
+    expiry_date: string | null;
+    quantity: string | null;
+    withdrawal_until: string | null;
+    cost: number;
+    performed_by: string | null;
+    notes: string | null;
+}

@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# documents de reference (cahier des charges)
+Ferme_avicole_cahier_des_charges_et_prompt.pdf
+cahier_utf8.txt
