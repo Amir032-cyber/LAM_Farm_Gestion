@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 
 /**
  * Passerelle vers le Worker IA (Avicult IA).
@@ -28,6 +29,42 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => null);
+
+    // Sur Cloudflare : appel interne via Service Binding (les workers.dev
+    // d'un même compte ne peuvent pas s'appeler en HTTP — erreur 404).
+    // En local : repli sur l'URL HTTP classique.
+    try {
+        const { env } = getCloudflareContext();
+        const worker = (env as Record<string, unknown>).AI_WORKER as
+            | { fetch: (r: Request) => Promise<Response> }
+            | undefined;
+        if (worker) {
+            const res = await worker.fetch(
+                new Request(`${workerUrl}/assistant`, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${jeton}`,
+                    },
+                    body: JSON.stringify(body),
+                })
+            );
+            const data = await res.json().catch(() => null);
+            if (data === null) {
+                return NextResponse.json(
+                    {
+                        message:
+                            "Avicult IA a renvoyé une réponse invalide. Réessayez dans un instant.",
+                    },
+                    { status: 502 }
+                );
+            }
+            return NextResponse.json(data);
+        }
+    } catch {
+        // Pas de contexte Cloudflare (dev local) → repli HTTP ci-dessous
+    }
+
     try {
         const res = await fetch(`${workerUrl}/assistant`, {
             method: "POST",
