@@ -9,9 +9,10 @@ import { createClient } from "@/lib/supabase/server";
 export async function POST(req: Request) {
     const supabase = await createClient();
     const {
-        data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) {
+        data: { session },
+    } = await supabase.auth.getSession();
+    const jeton = session?.access_token;
+    if (!jeton) {
         return NextResponse.json(
             { error: { code: "UNAUTHORIZED", message: "Non connecté" } },
             { status: 401 }
@@ -27,13 +28,12 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => null);
-    const auth = req.headers.get("authorization");
     try {
         const res = await fetch(`${workerUrl}/assistant`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
-                ...(auth ? { Authorization: auth } : {}),
+                Authorization: `Bearer ${jeton}`,
             },
             body: JSON.stringify(body),
         });

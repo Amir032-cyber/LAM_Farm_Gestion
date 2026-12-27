@@ -10,5 +10,8 @@
     },
     "observability": {
         "enabled": true
+    },
+    "vars": {
+        "LAM_AI_WORKER_URL": "https://avicultpro-ai.laminesytraore004.workers.dev"
     }
 }
