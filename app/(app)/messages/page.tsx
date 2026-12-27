@@ -72,6 +72,12 @@ export default function Messages() {
         [annuaire]
     );
 
+    const avatarDe = useCallback(
+        (uid: string) =>
+            annuaire.find((a) => a.user_id === uid)?.avatar_url ?? null,
+        [annuaire]
+    );
+
     // ---------- Chargement des conversations ----------
     const chargerConversations = useCallback(async () => {
         if (!ferme || !user) return;
@@ -421,13 +427,33 @@ export default function Messages() {
                                         onClick={() => setActive(c)}
                                         className="carte flex w-full items-center gap-3 text-left active:bg-slate-50"
                                     >
-                                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-green-800 text-white">
-                                            {c.type === "groupe" ? (
-                                                <Users size={20} />
+                                        {(() => {
+                                            const autre =
+                                                c.type === "direct"
+                                                    ? c.membres.find(
+                                                          (u) => u !== user?.id
+                                                      )
+                                                    : undefined;
+                                            const av = autre
+                                                ? avatarDe(autre)
+                                                : null;
+                                            return av ? (
+                                                // eslint-disable-next-line @next/next/no-img-element
+                                                <img
+                                                    src={av}
+                                                    alt=""
+                                                    className="h-11 w-11 shrink-0 rounded-full object-cover"
+                                                />
                                             ) : (
-                                                <MessageCircle size={20} />
-                                            )}
-                                        </span>
+                                                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-green-800 text-white">
+                                                    {c.type === "groupe" ? (
+                                                        <Users size={20} />
+                                                    ) : (
+                                                        <MessageCircle size={20} />
+                                                    )}
+                                                </span>
+                                            );
+                                        })()}
                                         <span className="min-w-0 flex-1">
                                             <span className="flex items-center justify-between gap-2">
                                                 <span className="truncate font-semibold">
@@ -753,13 +779,27 @@ export default function Messages() {
                                     <li key={a.user_id}>
                                         <button
                                             onClick={() => setMembreDirect(a.user_id)}
-                                            className={`flex w-full items-center justify-between rounded-xl px-3 py-3 text-left text-sm font-medium ${
+                                            className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium ${
                                                 membreDirect === a.user_id
                                                     ? "bg-green-800 text-white"
                                                     : "bg-slate-50 text-slate-700 active:bg-slate-100"
                                             }`}
                                         >
-                                            @{a.label}
+                                            {a.avatar_url ? (
+                                                // eslint-disable-next-line @next/next/no-img-element
+                                                <img
+                                                    src={a.avatar_url}
+                                                    alt=""
+                                                    className="h-9 w-9 shrink-0 rounded-full object-cover"
+                                                />
+                                            ) : (
+                                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-green-100 text-xs font-bold text-green-800">
+                                                    {a.label.slice(0, 2).toUpperCase()}
+                                                </span>
+                                            )}
+                                            <span className="flex-1 truncate">
+                                                @{a.label}
+                                            </span>
                                             <span
                                                 className={`text-xs ${
                                                     membreDirect === a.user_id
@@ -787,13 +827,27 @@ export default function Messages() {
                                                         return n;
                                                     })
                                                 }
-                                                className={`flex w-full items-center justify-between rounded-xl px-3 py-3 text-left text-sm font-medium ${
+                                                className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium ${
                                                     coche
                                                         ? "bg-green-800 text-white"
                                                         : "bg-slate-50 text-slate-700 active:bg-slate-100"
                                                 }`}
                                             >
-                                                @{a.label}
+                                                {a.avatar_url ? (
+                                                    // eslint-disable-next-line @next/next/no-img-element
+                                                    <img
+                                                        src={a.avatar_url}
+                                                        alt=""
+                                                        className="h-9 w-9 shrink-0 rounded-full object-cover"
+                                                    />
+                                                ) : (
+                                                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-green-100 text-xs font-bold text-green-800">
+                                                        {a.label.slice(0, 2).toUpperCase()}
+                                                    </span>
+                                                )}
+                                                <span className="flex-1 truncate">
+                                                    @{a.label}
+                                                </span>
                                                 <span
                                                     className={`text-xs ${
                                                         coche

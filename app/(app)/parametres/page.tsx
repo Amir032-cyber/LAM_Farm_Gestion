@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Camera } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatDate } from "@/lib/calculs";
+import { urlAvatar } from "@/lib/avatar";
 import SignaturePad from "@/components/SignaturePad";
 import type { Membre, ProduitVente, RoleMembre } from "@/lib/types";
 
@@ -15,9 +17,13 @@ const ROLES: { value: RoleMembre; label: string }[] = [
 ];
 
 export default function Parametres() {
-    const { ferme, role, membres, annuaire, user, recharger } = useFerme();
+    const { ferme, role, membres, annuaire, user, avatarUrl, recharger } = useFerme();
     const supabase = createClient();
     const [identite, setIdentite] = useState({ display_name: "", fonction: "" });
+    const [avatarPath, setAvatarPath] = useState<string | null>(null);
+    const [photoV, setPhotoV] = useState(0);
+    const [photoEnvoi, setPhotoEnvoi] = useState(false);
+    const photoRef = useRef<HTMLInputElement>(null);
     const [identiteMsg, setIdentiteMsg] = useState<string | null>(null);
     const [invitation, setInvitation] = useState({ email: "", role: "ouvrier" as RoleMembre });
     const [msg, setMsg] = useState<string | null>(null);
@@ -187,7 +193,7 @@ export default function Parametres() {
         if (!ferme || !user) return;
         supabase
             .from("member_names")
-            .select("display_name, fonction")
+            .select("display_name, fonction, avatar_path")
             .eq("farm_id", ferme.id)
             .eq("user_id", user.id)
             .maybeSingle()
@@ -197,6 +203,7 @@ export default function Parametres() {
                         display_name: data.display_name ?? "",
                         fonction: data.fonction ?? "",
                     });
+                    setAvatarPath(data.avatar_path ?? null);
                 }
             });
     }, [ferme, user, supabase]);
@@ -219,6 +226,63 @@ export default function Parametres() {
         else {
             setIdentiteMsg("Identité enregistrée : visible par l'équipe et Avicult IA.");
             void recharger();
+        }
+    }
+
+    /** Redimensionne la photo à 512 px et la convertit en Blob JPEG. */
+    async function versBlob(fichier: File): Promise<Blob> {
+        const bitmap = await createImageBitmap(fichier);
+        const echelle = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(bitmap.width * echelle);
+        canvas.height = Math.round(bitmap.height * echelle);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("Canvas indisponible");
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        return await new Promise<Blob>((resolve, reject) =>
+            canvas.toBlob(
+                (b) => (b ? resolve(b) : reject(new Error("Conversion impossible"))),
+                "image/jpeg",
+                0.85
+            )
+        );
+    }
+
+    async function envoyerPhoto(f: File | undefined) {
+        if (!f || !f.type.startsWith("image/") || !ferme || !user) return;
+        setErreur(null);
+        setPhotoEnvoi(true);
+        try {
+            const blob = await versBlob(f);
+            const path = `${ferme.id}/${user.id}.jpg`;
+            const { error } = await supabase.storage
+                .from("avatars")
+                .upload(path, blob, { contentType: "image/jpeg", upsert: true });
+            if (error) throw error;
+            const { error: errNom } = await supabase.from("member_names").upsert(
+                {
+                    farm_id: ferme.id,
+                    user_id: user.id,
+                    display_name: identite.display_name.trim() || null,
+                    fonction: identite.fonction.trim() || null,
+                    avatar_path: path,
+                    updated_at: new Date().toISOString(),
+                },
+                { onConflict: "farm_id,user_id" }
+            );
+            if (errNom) throw errNom;
+            setAvatarPath(path);
+            setPhotoV(Date.now());
+            setIdentiteMsg("Photo de profil enregistrée.");
+            await recharger();
+        } catch (e) {
+            setErreur(
+                e instanceof Error ? e.message : "Envoi de la photo impossible."
+            );
+        } finally {
+            setPhotoEnvoi(false);
+            if (photoRef.current) photoRef.current.value = "";
         }
     }
 
@@ -315,9 +379,57 @@ export default function Parametres() {
             <section className="carte">
                 <h2 className="mb-1 font-bold">Mon identité dans l'équipe</h2>
                 <p className="mb-3 text-xs text-slate-500">
-                    Ce nom apparaît dans les mentions (@) et pour Avicult IA.
-                    Ex. fonction : Vétérinaire, Chef d'équipe, Comptable.
+                    Cette photo, ce nom et cette fonction sont visibles par
+                    l'équipe, dans les messages et pour Avicult IA.
                 </p>
+                <div className="mb-4 flex items-center gap-4">
+                    <input
+                        ref={photoRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => void envoyerPhoto(e.target.files?.[0])}
+                    />
+                    <button
+                        type="button"
+                        onClick={() => photoRef.current?.click()}
+                        disabled={photoEnvoi}
+                        className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-full bg-green-100 ring-2 ring-green-800/20 transition active:scale-95"
+                        aria-label="Changer la photo de profil"
+                    >
+                        {avatarUrl || urlAvatar(avatarPath) ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                                src={
+                                    (avatarUrl ?? urlAvatar(avatarPath)) +
+                                    "?v=" +
+                                    photoV
+                                }
+                                alt="Ma photo de profil"
+                                className="h-full w-full object-cover"
+                            />
+                        ) : (
+                            <span className="flex h-full w-full items-center justify-center text-2xl font-bold text-green-800">
+                                {(identite.display_name || user?.email || "?")
+                                    .trim()
+                                    .split(/\s+/)
+                                    .map((w) => w[0])
+                                    .slice(0, 2)
+                                    .join("")
+                                    .toUpperCase()}
+                            </span>
+                        )}
+                        <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-green-900/70 py-1 text-[10px] font-semibold text-white">
+                            <Camera size={11} />
+                            {photoEnvoi ? "…" : "Photo"}
+                        </span>
+                    </button>
+                    <p className="text-xs text-slate-500">
+                        Appuyez sur la photo pour la changer.
+                        <br />
+                        Format JPG/PNG, redimensionnée automatiquement.
+                    </p>
+                </div>
                 <form onSubmit={enregistrerIdentite} className="flex flex-col gap-3">
                     <div className="grid grid-cols-2 gap-3">
                         <label className="flex flex-col gap-1">

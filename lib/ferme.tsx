@@ -9,6 +9,7 @@ import {
     type ReactNode,
 } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { urlAvatar } from "@/lib/avatar";
 import type { User } from "@supabase/supabase-js";
 import type {
     ContactEquipe,
@@ -23,6 +24,7 @@ interface ContexteFerme {
     role: RoleMembre | null;
     membres: Membre[];
     annuaire: ContactEquipe[];
+    avatarUrl: string | null;
     user: User | null;
     chargement: boolean;
     peutVoirArgent: boolean;
@@ -34,6 +36,7 @@ const Ctx = createContext<ContexteFerme>({
     role: null,
     membres: [],
     annuaire: [],
+    avatarUrl: null,
     user: null,
     chargement: true,
     peutVoirArgent: false,
@@ -45,6 +48,7 @@ export function FermeProvider({ children }: { children: ReactNode }) {
     const [role, setRole] = useState<RoleMembre | null>(null);
     const [membres, setMembres] = useState<Membre[]>([]);
     const [annuaire, setAnnuaire] = useState<ContactEquipe[]>([]);
+    const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
     const [user, setUser] = useState<User | null>(null);
     const [chargement, setChargement] = useState(true);
     const supabase = createClient();
@@ -60,6 +64,7 @@ export function FermeProvider({ children }: { children: ReactNode }) {
             setRole(null);
             setMembres([]);
             setAnnuaire([]);
+            setAvatarUrl(null);
             setChargement(false);
             return;
         }
@@ -74,6 +79,7 @@ export function FermeProvider({ children }: { children: ReactNode }) {
             setRole(null);
             setMembres([]);
             setAnnuaire([]);
+            setAvatarUrl(null);
             setChargement(false);
             return;
         }
@@ -89,7 +95,7 @@ export function FermeProvider({ children }: { children: ReactNode }) {
             .eq("status", "active");
         const { data: noms } = await supabase
             .from("member_names")
-            .select("farm_id, user_id, display_name, fonction")
+            .select("farm_id, user_id, display_name, fonction, avatar_path")
             .eq("farm_id", actif.farm_id);
         const nomsParUser = new Map(
             ((noms as MemberName[]) ?? []).map((n) => [n.user_id, n])
@@ -108,12 +114,16 @@ export function FermeProvider({ children }: { children: ReactNode }) {
                 user_id: m.user_id,
                 label,
                 detail: [m.role, n?.fonction].filter(Boolean).join(" · "),
+                avatar_url: urlAvatar(n?.avatar_path),
             };
         });
         setFerme(f ?? null);
         setRole(actif.role as RoleMembre);
         setMembres(tous ?? []);
         setAnnuaire(contacts);
+        setAvatarUrl(
+            contacts.find((c) => c.user_id === user.id)?.avatar_url ?? null
+        );
         setChargement(false);
     }, [supabase]);
 
@@ -128,7 +138,7 @@ export function FermeProvider({ children }: { children: ReactNode }) {
 
     return (
         <Ctx.Provider
-            value={{ ferme, role, membres, annuaire, user, chargement, peutVoirArgent, recharger }}
+            value={{ ferme, role, membres, annuaire, avatarUrl, user, chargement, peutVoirArgent, recharger }}
         >
             {children}
         </Ctx.Provider>

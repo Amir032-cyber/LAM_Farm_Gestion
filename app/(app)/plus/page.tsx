@@ -61,7 +61,7 @@ function initiales(nom?: string | null, email?: string | null) {
 
 export default function Plus() {
     const router = useRouter();
-    const { ferme, role, user } = useFerme();
+    const { ferme, role, user, avatarUrl } = useFerme();
     const supabase = createClient();
 
     async function quitter() {
@@ -81,14 +81,23 @@ export default function Plus() {
             <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-green-900 via-green-800 to-emerald-900 p-5 text-white shadow-lg">
                 <div className="pointer-events-none absolute -right-8 -top-8 h-36 w-36 rounded-full bg-amber-400/20 blur-2xl" />
                 <div className="relative flex items-center gap-4">
-                    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-white/15 text-xl font-bold ring-2 ring-white/30 backdrop-blur">
-                        {initiales(
-                            user?.user_metadata?.full_name as
-                                | string
-                                | undefined,
-                            user?.email
-                        ).toUpperCase()}
-                    </span>
+                    {avatarUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                            src={avatarUrl}
+                            alt={nom}
+                            className="h-16 w-16 shrink-0 rounded-full object-cover ring-2 ring-white/30"
+                        />
+                    ) : (
+                        <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-white/15 text-xl font-bold ring-2 ring-white/30 backdrop-blur">
+                            {initiales(
+                                user?.user_metadata?.full_name as
+                                    | string
+                                    | undefined,
+                                user?.email
+                            ).toUpperCase()}
+                        </span>
+                    )}
                     <div className="min-w-0 flex-1">
                         <p className="truncate text-lg font-bold">{nom}</p>
                         {user?.email && nom !== user.email && (

@@ -95,6 +95,10 @@ export default function CopiloteIA() {
                     farm_id: ferme.id,
                     message: texte || "Analyse cette image pour ma ferme.",
                     image: imageEnvoyee,
+                    history: messages
+                        .filter((m) => m.contenu && m.contenu !== "(photo jointe)")
+                        .slice(-10)
+                        .map((m) => ({ role: m.role, content: m.contenu })),
                 }),
             });
             const data = (await res.json().catch(() => null)) as {
@@ -267,7 +271,7 @@ export default function CopiloteIA() {
                         {messages.map((m, i) => (
                             <div
                                 key={i}
-                                className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${
+                                className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm ${
                                     m.role === "user"
                                         ? "ml-auto bg-green-800 text-white"
                                         : "bg-slate-100 text-slate-800"

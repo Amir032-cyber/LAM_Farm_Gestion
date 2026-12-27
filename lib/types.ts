@@ -45,6 +45,7 @@ export interface MemberName {
     user_id: string;
     display_name: string | null;
     fonction: string | null;
+    avatar_path?: string | null;
 }
 
 // ===== Messagerie =====
@@ -82,6 +83,7 @@ export interface ContactEquipe {
     user_id: string;
     label: string;
     detail: string;
+    avatar_url?: string | null;
 }
 
 export interface Bande {
