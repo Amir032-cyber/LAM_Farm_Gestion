@@ -31,6 +31,20 @@ export interface Membre {
     status: "invited" | "active" | "revoked";
 }
 
+export interface MemberName {
+    farm_id: string;
+    user_id: string;
+    display_name: string | null;
+    fonction: string | null;
+}
+
+/** Entrée de l'annuaire affichée dans les @mentions. */
+export interface ContactEquipe {
+    user_id: string;
+    label: string;
+    detail: string;
+}
+
 export interface Bande {
     id: string;
     farm_id: string;

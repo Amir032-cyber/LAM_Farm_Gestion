@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { aujourdHuiISO, plateaux } from "@/lib/calculs";
 import { enqueue } from "@/lib/horsligne/db";
+import MentionInput from "@/components/MentionInput";
 import type { Aliment, Bande, LogJournalier } from "@/lib/types";
 
 function Compteur({
@@ -45,7 +46,7 @@ function Compteur({
 }
 
 export default function Registre() {
-    const { ferme, role } = useFerme();
+    const { ferme, role, annuaire } = useFerme();
     const supabase = createClient();
     const [bandes, setBandes] = useState<Bande[]>([]);
     const [bandesActives, setBandesActives] = useState<Bande[]>([]);
@@ -362,13 +363,15 @@ export default function Registre() {
 
                     <label className="flex flex-col gap-1">
                         <span className="etiquette">Observation</span>
-                        <textarea
-                            maxLength={500}
+                        <MentionInput
+                            multiline
                             rows={2}
+                            maxLength={500}
                             className="champ"
+                            annuaire={annuaire}
                             value={note}
-                            onChange={(e) => setNote(e.target.value)}
-                            placeholder="Ce qui est anormal aujourd'hui…"
+                            onChange={setNote}
+                            placeholder="Ce qui est anormal aujourd'hui… (@ pour mentionner)"
                         />
                     </label>
 

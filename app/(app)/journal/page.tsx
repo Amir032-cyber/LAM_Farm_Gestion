@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { antiFormule, formatDate, formatMontant } from "@/lib/calculs";
+import MentionInput from "@/components/MentionInput";
 import type { Bande, EcritureJournal } from "@/lib/types";
 
 // Liste unifiée inspirée de la référence : les mêmes catégories
@@ -48,7 +49,7 @@ const LABELS: Record<string, string> = {
 };
 
 export default function Journal() {
-    const { ferme, role, peutVoirArgent } = useFerme();
+    const { ferme, role, peutVoirArgent, annuaire } = useFerme();
     const supabase = createClient();
     const [ecritures, setEcritures] = useState<EcritureJournal[]>([]);
     const [bandes, setBandes] = useState<Bande[]>([]);
@@ -394,14 +395,15 @@ export default function Journal() {
                     </div>
                     <label className="flex flex-col gap-1">
                         <span className="etiquette">Libellé</span>
-                        <input
+                        <MentionInput
                             required
                             className="champ"
+                            annuaire={annuaire}
                             value={form.label}
-                            onChange={(e) =>
-                                setForm((f) => ({ ...f, label: e.target.value }))
+                            onChange={(v) =>
+                                setForm((f) => ({ ...f, label: v }))
                             }
-                            placeholder="Ex : Achat de 20 sacs de provende"
+                            placeholder="Ex : Achat de 20 sacs de provende (@ pour mentionner)"
                         />
                     </label>
                     <div className="grid grid-cols-2 gap-3">

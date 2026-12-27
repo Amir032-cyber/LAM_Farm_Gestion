@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatDate, aujourdHuiISO } from "@/lib/calculs";
+import MentionInput from "@/components/MentionInput";
 import type { Bande, Soin } from "@/lib/types";
 
 const TYPES = [
@@ -14,7 +15,7 @@ const TYPES = [
 ] as const;
 
 export default function Sante() {
-    const { ferme, role } = useFerme();
+    const { ferme, role, annuaire } = useFerme();
     const supabase = createClient();
     const [soins, setSoins] = useState<Soin[]>([]);
     const [bandes, setBandes] = useState<Bande[]>([]);
@@ -289,28 +290,31 @@ export default function Sante() {
                         </label>
                         <label className="flex flex-col gap-1">
                             <span className="etiquette">Administré par</span>
-                            <input
+                            <MentionInput
                                 className="champ"
+                                annuaire={annuaire}
                                 value={form.performed_by}
-                                onChange={(e) =>
+                                onChange={(v) =>
                                     setForm((f) => ({
                                         ...f,
-                                        performed_by: e.target.value,
+                                        performed_by: v,
                                     }))
                                 }
+                                placeholder="Tapez @ pour mentionner l'équipe…"
                             />
                         </label>
                     </div>
                     <label className="flex flex-col gap-1">
                         <span className="etiquette">Notes</span>
-                        <textarea
+                        <MentionInput
+                            multiline
                             rows={2}
                             maxLength={500}
                             className="champ"
+                            annuaire={annuaire}
                             value={form.notes}
-                            onChange={(e) =>
-                                setForm((f) => ({ ...f, notes: e.target.value }))
-                            }
+                            onChange={(v) => setForm((f) => ({ ...f, notes: v }))}
+                            placeholder="Observations… (@ pour mentionner)"
                         />
                     </label>
                     {erreur && (

@@ -1,37 +1,84 @@
 "use client";
 
-import { useState } from "react";
-import { BadgeCheck, Bot, Send, X } from "lucide-react";
+import { useRef, useState } from "react";
+import {
+    BadgeCheck,
+    Bot,
+    ImagePlus,
+    Send,
+    X,
+} from "lucide-react";
 import { useFerme } from "@/lib/ferme";
 
 interface Message {
     role: "user" | "assistant";
     contenu: string;
+    image?: string;
 }
 
-/**
- * Copilote Avicult IA — interface conversationnelle.
- * L'appel au Worker IA (/api/assistant) sera branché à l'étape 4 ;
- * en attendant, l'écran reste fonctionnel et la saisie manuelle prime.
- */
+/** Réduit une image à ≤ 1024 px et la convertit en data URL JPEG. */
+async function versDataUrl(fichier: File): Promise<string> {
+    const bitmap = await createImageBitmap(fichier);
+    const echelle = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * echelle);
+    canvas.height = Math.round(bitmap.height * echelle);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas indisponible");
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    return canvas.toDataURL("image/jpeg", 0.82);
+}
+
 export default function CopiloteIA() {
     const [ouvert, setOuvert] = useState(false);
     const [saisie, setSaisie] = useState("");
+    const [image, setImage] = useState<string | null>(null);
+    const [nomImage, setNomImage] = useState("");
+    const fichierRef = useRef<HTMLInputElement>(null);
     const [messages, setMessages] = useState<Message[]>([
         {
             role: "assistant",
             contenu:
-                "Bonjour, je suis Avicult IA. Je peux consulter vos chiffres et préparer des actions (achats, ventes, registre). L'assistant est en cours de déploiement — vous pouvez déjà tout saisir depuis les écrans.",
+                "Bonjour, je suis Avicult IA, votre conseiller avicole. Posez-moi vos questions, joignez une photo (plume, litière, fiche d'œufs, facture…) et demandez un bilan (« bilan de la semaine »). Attention : je ne remplace pas un avis vétérinaire.",
         },
     ]);
     const [envoi, setEnvoi] = useState(false);
     const { ferme } = useFerme();
 
+    async function choisirImage(f: File | undefined) {
+        if (!f || !f.type.startsWith("image/")) return;
+        try {
+            const dataUrl = await versDataUrl(f);
+            setImage(dataUrl);
+            setNomImage(f.name);
+        } catch {
+            setMessages((m) => [
+                ...m,
+                {
+                    role: "assistant",
+                    contenu:
+                        "Impossible de lire cette image. Essayez une photo JPG ou PNG.",
+                },
+            ]);
+        }
+    }
+
     async function envoyer() {
         const texte = saisie.trim();
-        if (!texte || envoi || !ferme) return;
+        if ((!texte && !image) || envoi || !ferme) return;
+        const imageEnvoyee = image;
         setSaisie("");
-        setMessages((m) => [...m, { role: "user", contenu: texte }]);
+        setImage(null);
+        setNomImage("");
+        setMessages((m) => [
+            ...m,
+            {
+                role: "user",
+                contenu: texte || "(photo jointe)",
+                image: imageEnvoyee ?? undefined,
+            },
+        ]);
         setEnvoi(true);
         try {
             const res = await fetch("/api/assistant", {
@@ -39,7 +86,8 @@ export default function CopiloteIA() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     farm_id: ferme.id,
-                    message: texte,
+                    message: texte || "Analyse cette image pour ma ferme.",
+                    image: imageEnvoyee,
                 }),
             });
             const data = (await res.json().catch(() => null)) as {
@@ -51,7 +99,7 @@ export default function CopiloteIA() {
                     role: "assistant",
                     contenu:
                         data?.message ??
-                        "Avicult IA n'est pas encore connecté. Utilisez les écrans ou réessayez plus tard.",
+                        "Avicult IA n'a pas répondu. Réessayez ou utilisez les écrans.",
                 },
             ]);
         } catch {
@@ -76,11 +124,11 @@ export default function CopiloteIA() {
                 <button
                     onClick={() => setOuvert(true)}
                     aria-label="Ouvrir Avicult IA"
-                    className="fixed bottom-20 right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-green-700 text-white shadow-lg hover:bg-green-800"
+                    className="fixed bottom-20 right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-green-800 text-white shadow-lg hover:bg-green-900"
                 >
                     <Bot size={26} />
                     <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-white shadow">
-                        <BadgeCheck size={16} className="text-green-700" />
+                        <BadgeCheck size={16} className="text-amber-500" />
                     </span>
                 </button>
             )}
@@ -113,10 +161,18 @@ export default function CopiloteIA() {
                                 key={i}
                                 className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${
                                     m.role === "user"
-                                        ? "ml-auto bg-green-700 text-white"
+                                        ? "ml-auto bg-green-800 text-white"
                                         : "bg-slate-100 text-slate-800"
                                 }`}
                             >
+                                {m.image && (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img
+                                        src={m.image}
+                                        alt="Image jointe"
+                                        className="mb-1 max-h-40 rounded-lg"
+                                    />
+                                )}
                                 {m.contenu}
                             </div>
                         ))}
@@ -126,6 +182,32 @@ export default function CopiloteIA() {
                             </p>
                         )}
                     </div>
+
+                    {image && (
+                        <div className="flex items-center gap-2 border-t border-slate-200 px-3 py-2">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                                src={image}
+                                alt={nomImage}
+                                className="h-10 w-10 rounded-lg object-cover"
+                            />
+                            <span className="min-w-0 flex-1 truncate text-xs text-slate-600">
+                                {nomImage}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setImage(null);
+                                    setNomImage("");
+                                }}
+                                aria-label="Retirer l'image"
+                                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                            >
+                                <X size={16} />
+                            </button>
+                        </div>
+                    )}
+
                     <form
                         onSubmit={(e) => {
                             e.preventDefault();
@@ -134,20 +216,39 @@ export default function CopiloteIA() {
                         className="flex gap-2 border-t border-slate-200 p-2"
                     >
                         <input
+                            ref={fichierRef}
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => void choisirImage(e.target.files?.[0])}
+                        />
+                        <button
+                            type="button"
+                            onClick={() => fichierRef.current?.click()}
+                            aria-label="Joindre une photo"
+                            className="btn-secondaire min-h-11! w-11! shrink-0 px-0!"
+                        >
+                            <ImagePlus size={20} />
+                        </button>
+                        <input
                             value={saisie}
                             onChange={(e) => setSaisie(e.target.value)}
-                            placeholder="Écrivez ou dictez votre demande…"
+                            placeholder="Écrivez, dictez ou joignez une photo…"
                             className="champ min-h-11! flex-1"
                         />
                         <button
                             type="submit"
-                            disabled={envoi}
+                            disabled={envoi || (!saisie.trim() && !image)}
                             className="btn-primaire min-h-11! px-3!"
                             aria-label="Envoyer"
                         >
                             <Send size={18} />
                         </button>
                     </form>
+                    <p className="border-t border-slate-100 px-3 py-1.5 text-center text-[10px] text-slate-400">
+                        Avicult IA est un aide, pas un vétérinaire — en cas de
+                        doute sanitaire, appelez un professionnel.
+                    </p>
                 </div>
             )}
         </>

@@ -107,6 +107,7 @@ export default function TableauDeBord() {
     const [depensesMois, setDepensesMois] = useState(0);
     const [creances, setCreances] = useState(0);
     const [effectifTotal, setEffectifTotal] = useState(0);
+    const [effectifPondeuses, setEffectifPondeuses] = useState(0);
     const [serieOeufs, setSerieOeufs] = useState<number[]>([]);
     const [serieMorts, setSerieMorts] = useState<number[]>([]);
 
@@ -169,7 +170,7 @@ export default function TableauDeBord() {
                 .eq("farm_id", ferme.id),
             supabase
                 .from("v_batch_effectif")
-                .select("effectif_present")
+                .select("effectif_present, kind")
                 .eq("farm_id", ferme.id)
                 .eq("status", "active"),
             supabase
@@ -204,11 +205,14 @@ export default function TableauDeBord() {
             0
         );
         setCreances(reste);
+        const effs = (eff as { effectif_present: number; kind: string }[] | null) ?? [];
         setEffectifTotal(
-            ((eff as { effectif_present: number }[] | null) ?? []).reduce(
-                (s, e) => s + Number(e.effectif_present),
-                0
-            )
+            effs.reduce((s, e) => s + Number(e.effectif_present), 0)
+        );
+        setEffectifPondeuses(
+            effs
+                .filter((e) => e.kind === "pondeuses")
+                .reduce((s, e) => s + Number(e.effectif_present), 0)
         );
 
         // Séries 30 jours agrégées par date
@@ -274,11 +278,57 @@ export default function TableauDeBord() {
     const stockTotalKg = stocks.reduce((s, x) => s + Number(x.stock_kg || 0), 0);
     const autonomie = autonomieJours(stockTotalKg, consoMoy);
 
+    // --- Indicateurs de performance ---
+    const tauxPonte =
+        effectifPondeuses > 0 ? (oeufsJour / effectifPondeuses) * 100 : null;
+    const mortalitePct =
+        effectifTotal > 0 ? (mortsJour / effectifTotal) * 100 : null;
+
+    // Tendance : 7 derniers jours vs 7 précédents (séries 30 j triées)
+    const somme = (arr: number[], debut: number, fin = arr.length) =>
+        arr.slice(debut, fin).reduce((s, v) => s + v, 0);
+    const deltaOeufs =
+        serieOeufs.length >= 8
+            ? somme(serieOeufs, -7) - somme(serieOeufs, -14, -7)
+            : null;
+    const deltaMorts =
+        serieMorts.length >= 8
+            ? somme(serieMorts, -7) - somme(serieMorts, -14, -7)
+            : null;
+
+    // Félicitations / bonnes nouvelles
+    const felicitations: string[] = [];
+    if (mortsJour === 0 && oeufsJour > 0) {
+        felicitations.push("Aucune mortalité aujourd'hui, belle journée !");
+    }
+    if (tauxPonte !== null && tauxPonte >= 90) {
+        felicitations.push(
+            `Taux de ponte à ${tauxPonte.toFixed(0)} % — au-dessus de l'objectif (90 %).`
+        );
+    }
+    if (autonomie !== null && autonomie >= 15) {
+        felicitations.push("Stock d'aliment confortable pour plus de 15 jours.");
+    }
+    if (peutVoirArgent && recettesMois - depensesMois > 0) {
+        felicitations.push("Mois profitable jusqu'ici, continuez ainsi !");
+    }
+    if (deltaOeufs !== null && deltaOeufs > 0 && oeufsJour > 0) {
+        felicitations.push(
+            `Production en hausse : +${deltaOeufs} œufs sur 7 jours vs la semaine précédente.`
+        );
+    }
+
     const maintenant = new Date();
     const dateFR = `${JOURS_FR[maintenant.getDay()]} ${maintenant.getDate()} ${MOIS_FR[maintenant.getMonth()]}`;
     const prenom = (user?.user_metadata?.full_name as string | undefined)?.split(" ")[0] ?? user?.email?.split("@")[0] ?? "";
 
-    const kpis: { label: string; valeur: string; icon: React.ReactNode; alerte?: boolean }[] = [
+    const kpis: {
+        label: string;
+        valeur: string;
+        icon: React.ReactNode;
+        alerte?: boolean;
+        sous?: string;
+    }[] = [
         ...(peutVoirArgent
             ? [
                   {
@@ -298,8 +348,37 @@ export default function TableauDeBord() {
                   },
               ]
             : []),
-        { label: "Effectif", valeur: String(effectifTotal), icon: <Users size={18} /> },
-        { label: "Morts du jour", valeur: String(mortsJour), icon: <AlertTriangle size={18} />, alerte: mortsJour > 0 },
+        {
+            label: "Effectif",
+            valeur: String(effectifTotal),
+            icon: <Users size={18} />,
+        },
+        {
+            label: "Morts du jour",
+            valeur: String(mortsJour),
+            icon: <AlertTriangle size={18} />,
+            alerte: mortsJour > 0,
+            sous:
+                mortalitePct !== null
+                    ? `${mortalitePct.toFixed(2)} % de l'effectif`
+                    : undefined,
+        },
+        {
+            label: "Œufs du jour",
+            valeur: String(oeufsJour),
+            icon: <Egg size={18} />,
+            sous:
+                deltaOeufs !== null
+                    ? `${deltaOeufs >= 0 ? "▲" : "▼"} ${Math.abs(deltaOeufs)} vs sem. préc.`
+                    : undefined,
+        },
+        {
+            label: "Taux de ponte",
+            valeur: tauxPonte === null ? "—" : `${tauxPonte.toFixed(0)} %`,
+            icon: <TrendingUp size={18} />,
+            sous: "Objectif ≥ 90 %",
+            alerte: tauxPonte !== null && tauxPonte < 80,
+        },
         { label: "Plateaux du jour", valeur: String(plateauxJour), icon: <Egg size={18} /> },
         ...(peutVoirArgent
             ? [
@@ -360,6 +439,19 @@ export default function TableauDeBord() {
                         <span className="font-display text-2xl font-semibold text-slate-900">
                             {k.valeur}
                         </span>
+                        {k.sous && (
+                            <span
+                                className={`text-[11px] font-medium ${
+                                    k.sous.startsWith("▼")
+                                        ? "text-red-700"
+                                        : k.sous.startsWith("▲")
+                                          ? "text-green-700"
+                                          : "text-slate-500"
+                                }`}
+                            >
+                                {k.sous}
+                            </span>
+                        )}
                     </div>
                 ))}
             </div>
@@ -378,6 +470,25 @@ export default function TableauDeBord() {
                     </Link>
                 ))}
             </div>
+
+            {felicitations.length > 0 && (
+                <section className="carte border-amber-300 bg-amber-50/60">
+                    <p className="etiquette mb-1 text-amber-700">
+                        Bien joué
+                    </p>
+                    <ul className="flex flex-col gap-1">
+                        {felicitations.slice(0, 3).map((f) => (
+                            <li
+                                key={f}
+                                className="flex items-start gap-2 text-sm font-medium text-slate-700"
+                            >
+                                <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                                {f}
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
 
             <section className="carte">
                 <h2 className="mb-1 font-bold">Bandes actives</h2>

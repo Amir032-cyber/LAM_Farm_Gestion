@@ -14,8 +14,10 @@ const ROLES: { value: RoleMembre; label: string }[] = [
 ];
 
 export default function Parametres() {
-    const { ferme, role, membres, recharger } = useFerme();
+    const { ferme, role, membres, annuaire, user, recharger } = useFerme();
     const supabase = createClient();
+    const [identite, setIdentite] = useState({ display_name: "", fonction: "" });
+    const [identiteMsg, setIdentiteMsg] = useState<string | null>(null);
     const [invitation, setInvitation] = useState({ email: "", role: "ouvrier" as RoleMembre });
     const [msg, setMsg] = useState<string | null>(null);
     const [erreur, setErreur] = useState<string | null>(null);
@@ -40,6 +42,45 @@ export default function Parametres() {
     useEffect(() => {
         void chargerAudit();
     }, [chargerAudit]);
+
+    useEffect(() => {
+        if (!ferme || !user) return;
+        supabase
+            .from("member_names")
+            .select("display_name, fonction")
+            .eq("farm_id", ferme.id)
+            .eq("user_id", user.id)
+            .maybeSingle()
+            .then(({ data }) => {
+                if (data) {
+                    setIdentite({
+                        display_name: data.display_name ?? "",
+                        fonction: data.fonction ?? "",
+                    });
+                }
+            });
+    }, [ferme, user, supabase]);
+
+    async function enregistrerIdentite(e: React.FormEvent) {
+        e.preventDefault();
+        if (!ferme || !user) return;
+        setIdentiteMsg(null);
+        const { error } = await supabase.from("member_names").upsert(
+            {
+                farm_id: ferme.id,
+                user_id: user.id,
+                display_name: identite.display_name.trim() || null,
+                fonction: identite.fonction.trim() || null,
+                updated_at: new Date().toISOString(),
+            },
+            { onConflict: "farm_id,user_id" }
+        );
+        if (error) setErreur(error.message);
+        else {
+            setIdentiteMsg("Identité enregistrée : visible par l'équipe et Avicult IA.");
+            void recharger();
+        }
+    }
 
     async function inviter(e: React.FormEvent) {
         e.preventDefault();
@@ -113,6 +154,56 @@ export default function Parametres() {
                 </dl>
             </section>
 
+            <section className="carte">
+                <h2 className="mb-1 font-bold">Mon identité dans l'équipe</h2>
+                <p className="mb-3 text-xs text-slate-500">
+                    Ce nom apparaît dans les mentions (@) et pour Avicult IA.
+                    Ex. fonction : Vétérinaire, Chef d'équipe, Comptable.
+                </p>
+                <form onSubmit={enregistrerIdentite} className="flex flex-col gap-3">
+                    <div className="grid grid-cols-2 gap-3">
+                        <label className="flex flex-col gap-1">
+                            <span className="etiquette">Nom affiché</span>
+                            <input
+                                className="champ"
+                                maxLength={80}
+                                value={identite.display_name}
+                                onChange={(e) =>
+                                    setIdentite((i) => ({
+                                        ...i,
+                                        display_name: e.target.value,
+                                    }))
+                                }
+                                placeholder="Ex : Dr. Koné"
+                            />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                            <span className="etiquette">Fonction</span>
+                            <input
+                                className="champ"
+                                maxLength={80}
+                                value={identite.fonction}
+                                onChange={(e) =>
+                                    setIdentite((i) => ({
+                                        ...i,
+                                        fonction: e.target.value,
+                                    }))
+                                }
+                                placeholder="Ex : Vétérinaire"
+                            />
+                        </label>
+                    </div>
+                    <button type="submit" className="btn-primaire">
+                        Enregistrer
+                    </button>
+                    {identiteMsg && (
+                        <p className="rounded-xl bg-green-50 p-3 text-sm font-medium text-green-800">
+                            {identiteMsg}
+                        </p>
+                    )}
+                </form>
+            </section>
+
             {(estProprio || estGestionnaire) && (
                 <section className="carte">
                     <h2 className="mb-2 font-bold">Membres</h2>
@@ -124,10 +215,16 @@ export default function Parametres() {
                             >
                                 <div>
                                     <p className="text-sm font-semibold">
-                                        {m.user_id.slice(0, 8)}…
+                                        {annuaire.find(
+                                            (a) => a.user_id === m.user_id
+                                        )?.label ?? `${m.user_id.slice(0, 8)}…`}
                                     </p>
                                     <p className="text-xs text-slate-500">
                                         {m.status}
+                                        {annuaire.find((a) => a.user_id === m.user_id)
+                                            ?.detail
+                                            ? ` · ${annuaire.find((a) => a.user_id === m.user_id)?.detail}`
+                                            : ""}
                                     </p>
                                 </div>
                                 {estProprio && m.role !== "proprietaire" && (

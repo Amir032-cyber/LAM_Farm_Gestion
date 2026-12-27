@@ -92,6 +92,19 @@ const OUTILS_LECTURE = [
             required: ["quantite", "prix_unitaire"],
         },
     },
+    {
+        name: "get_activity",
+        description:
+            "Activité d'élevage sur une période : œufs, mortalité, aliment distribué.",
+        parameters: {
+            type: "object",
+            properties: {
+                debut: { type: "string", format: "date" },
+                fin: { type: "string", format: "date" },
+            },
+            required: ["debut", "fin"],
+        },
+    },
 ];
 
 const OUTILS_ECRITURE = [
@@ -278,6 +291,7 @@ const DROITS_LECTURE: Record<string, Role[]> = {
     get_stock: ["proprietaire", "gestionnaire", "comptable"],
     query_journal: ROLES_ARGENT,
     simulate: ROLES_ARGENT,
+    get_activity: LECTURE_TOUS,
 };
 
 // ---------------------------------------------------------------------
@@ -377,6 +391,22 @@ async function lireOutil(
             const res = await api.get(`v_feed_stock?farm_id=eq.${farmId}&select=name,stock_kg`);
             return res.json();
         }
+        case "get_activity": {
+            const res = await api.get(
+                `daily_logs?farm_id=eq.${farmId}&log_date=gte.${args.debut}&log_date=lte.${args.fin}&select=log_date,dead_morning,dead_evening,feed_kg,eggs_collected,eggs_broken`
+            );
+            const rows = (await res.json()) as Record<string, number>[];
+            return {
+                jours: rows?.length ?? 0,
+                oeufs: (rows ?? []).reduce((s, x) => s + (x.eggs_collected ?? 0), 0),
+                morts: (rows ?? []).reduce(
+                    (s, x) => s + (x.dead_morning ?? 0) + (x.dead_evening ?? 0),
+                    0
+                ),
+                aliment_kg: (rows ?? []).reduce((s, x) => s + (x.feed_kg ?? 0), 0),
+                detail: rows ?? [],
+            };
+        }
         case "simulate": {
             const qte = Number(args.quantite) || 0;
             const prix = Number(args.prix_unitaire) || 0;
@@ -466,10 +496,14 @@ async function handleAssistant(req: Request, env: Env): Promise<Response> {
     const body = (await req.json().catch(() => null)) as {
         farm_id?: string;
         message?: string;
+        image?: string;
     } | null;
     const farmId = body?.farm_id;
     const message = body?.message?.trim();
-    if (!farmId || !message) {
+    const image = body?.image?.startsWith("data:image/")
+        ? body.image.slice(0, 4_000_000)
+        : null;
+    if (!farmId || (!message && !image)) {
         return json({ error: "farm_id et message requis" }, 400);
     }
 
@@ -480,11 +514,57 @@ async function handleAssistant(req: Request, env: Env): Promise<Response> {
     void sb(env, jwt)
         .post("ai_audit_logs", {
             farm_id: farmId,
-            prompt: message.slice(0, 2000),
-            tool: "conversation",
+            prompt: (message ?? "(image)").slice(0, 2000),
+            tool: image ? "vision" : "conversation",
             status: "received",
         })
         .catch(() => {});
+
+    // Image jointe → modèle vision (analyse + conseils, pas de diagnostic)
+    if (image) {
+        try {
+            const vision = (await env.AI.run(
+                "@cf/meta/llama-3.2-11b-vision-instruct",
+                {
+                    messages: [
+                        {
+                            role: "system",
+                            content:
+                                "Tu es Avicult IA, conseiller d'une ferme avicole. " +
+                                "Analyse l'image jointe (volaille, litière, œufs, aliment, matériel, facture…). " +
+                                "Décris ce que tu vois et donne des conseils pratiques. " +
+                                "NE pose JAMAIS de diagnostic vétérinaire ni de dosage : " +
+                                "recommande de consulter un vétércaire en cas de doute. " +
+                                "Réponds en français, clair et court.",
+                        },
+                        {
+                            role: "user",
+                            content: [
+                                {
+                                    type: "text",
+                                    text: message ?? "Analyse cette image.",
+                                },
+                                {
+                                    type: "image_url",
+                                    image_url: { url: image },
+                                },
+                            ],
+                        },
+                    ],
+                }
+            )) as { response?: string };
+            return json({
+                message:
+                    vision.response ??
+                    "Je n'ai pas pu analyser l'image. Décrivez-la ou réessayez.",
+            });
+        } catch {
+            return json(
+                { message: "Analyse d'image indisponible pour le moment." },
+                502
+            );
+        }
+    }
 
     // Contexte : bandes actives + date du jour
     const api = sb(env, jwt);
@@ -493,6 +573,7 @@ async function handleAssistant(req: Request, env: Env): Promise<Response> {
     );
     const bandes = (await bandesRes.json()) as unknown[];
 
+    const texte = message ?? "";
     const outilsAutorises = [
         ...OUTILS_LECTURE.filter((o) =>
             (DROITS_LECTURE[o.name] ?? []).includes(role)
@@ -508,7 +589,7 @@ async function handleAssistant(req: Request, env: Env): Promise<Response> {
                     role: "system",
                     content: `Date du jour : ${new Date().toISOString().slice(0, 10)}. Bandes actives : ${JSON.stringify(bandes ?? [])}. Rôle de l'utilisateur : ${role}.`,
                 },
-                { role: "user", content: message },
+                { role: "user", content: texte },
             ],
             tools: outilsAutorises,
         })) as {
@@ -614,13 +695,14 @@ async function buildReports(env: Env, period: string) {
                 aliment_kg: l.reduce((s, x) => s + (x.feed_kg ?? 0), 0),
                 stocks: stocks,
             };
+            const commentary = await commentaireBilan(env, period, debut, aujourd, figures);
             await api.post("reports", {
                 farm_id: f.id,
                 period,
                 start_date: debut,
                 end_date: aujourd,
                 figures,
-                commentary: null,
+                commentary,
             });
         } catch (e) {
             console.error("bilan impossible", f.id, period, e);
@@ -645,6 +727,37 @@ function sbService(env: Env) {
                 body: JSON.stringify(body),
             }),
     };
+}
+
+/** Petit commentaire IA pour les bilans automatiques (3-4 phrases). */
+async function commentaireBilan(
+    env: Env,
+    period: string,
+    debut: string,
+    fin: string,
+    figures: Record<string, unknown>
+): Promise<string | null> {
+    try {
+        const reponse = (await env.AI.run(env.AI_MODEL, {
+            messages: [
+                {
+                    role: "system",
+                    content:
+                        "Tu es Avicult IA. Rédige un bilan court (3-4 phrases max, en français) " +
+                        "pour le gérant d'une ferme avicole à partir des chiffres fournis. " +
+                        "Mentionne le résultat financier, la mortalité, la production d'œufs " +
+                        "et un conseil pratique. Ne prescris aucun médicament.",
+                },
+                {
+                    role: "user",
+                    content: `Bilan ${period} du ${debut} au ${fin} : ${JSON.stringify(figures)}`,
+                },
+            ],
+        })) as { response?: string };
+        return reponse.response?.slice(0, 1500) ?? null;
+    } catch {
+        return null;
+    }
 }
 
 function debutPeriode(period: string): string {
