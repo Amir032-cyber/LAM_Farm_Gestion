@@ -5,14 +5,22 @@ import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatKg, formatMontant, aujourdHuiISO } from "@/lib/calculs";
 import { enqueue } from "@/lib/horsligne/db";
-import type { Aliment, StockVue } from "@/lib/types";
+import type { Aliment, Outil, StockVue } from "@/lib/types";
+
+const ETATS_OUTIL: Record<string, string> = {
+    neuf: "Neuf",
+    bon: "Bon état",
+    a_reparer: "À réparer",
+    hors_service: "Hors service",
+};
 
 export default function Stock() {
     const { ferme, role } = useFerme();
     const supabase = createClient();
     const [stocks, setStocks] = useState<StockVue[]>([]);
     const [aliments, setAliments] = useState<Aliment[]>([]);
-    const [onglet, setOnglet] = useState<"achat" | "mouvement">("achat");
+    const [outils, setOutils] = useState<Outil[]>([]);
+    const [onglet, setOnglet] = useState<"achat" | "mouvement" | "materiel">("achat");
     const [msg, setMsg] = useState<string | null>(null);
     const [erreur, setErreur] = useState<string | null>(null);
     const [envoi, setEnvoi] = useState(false);
@@ -32,17 +40,33 @@ export default function Stock() {
         reason: "",
         date: aujourdHuiISO(),
     });
+    const [outil, setOutil] = useState({
+        name: "",
+        quantity: "1",
+        unit_price: "",
+        condition: "neuf",
+        useful_months: "",
+        amount_paid: "",
+        date: aujourdHuiISO(),
+        payment_method: "especes",
+    });
 
     const peutEcrire = role === "proprietaire" || role === "gestionnaire";
 
     const charger = useCallback(async () => {
         if (!ferme) return;
-        const [{ data: st }, { data: fs }] = await Promise.all([
+        const [{ data: st }, { data: fs }, { data: ts }] = await Promise.all([
             supabase.from("v_feed_stock").select("*").eq("farm_id", ferme.id),
             supabase.from("feeds").select("*").eq("farm_id", ferme.id),
+            supabase
+                .from("tools_equipment")
+                .select("*")
+                .eq("farm_id", ferme.id)
+                .order("purchase_date", { ascending: false }),
         ]);
         setStocks((st as StockVue[]) ?? []);
         setAliments((fs as Aliment[]) ?? []);
+        setOutils((ts as Outil[]) ?? []);
         if (!achat.feed_id && fs?.[0])
             setAchat((a) => ({ ...a, feed_id: fs[0].id }));
         if (!mvt.feed_id && fs?.[0])
@@ -149,25 +173,69 @@ export default function Stock() {
         void charger();
     }
 
+    async function envoyerOutil() {
+        if (!ferme) return;
+        setErreur(null);
+        setMsg(null);
+        const qte = Number(outil.quantity);
+        const prix = Number(outil.unit_price);
+        if (!outil.name.trim() || !qte || prix < 0) {
+            setErreur("Nom, quantité et prix obligatoires.");
+            return;
+        }
+        const total = qte * prix;
+        const paye =
+            outil.amount_paid === "" ? total : Number(outil.amount_paid);
+        if (paye > total) {
+            setErreur("Le montant payé dépasse le total.");
+            return;
+        }
+        const { error } = await supabase.rpc("record_tool_purchase", {
+            p_op: crypto.randomUUID(),
+            p_farm: ferme.id,
+            p_name: outil.name.trim(),
+            p_quantity: qte,
+            p_unit_price: prix,
+            p_date: outil.date,
+            p_condition: outil.condition,
+            p_useful_months: outil.useful_months
+                ? Number(outil.useful_months)
+                : null,
+            p_supplier: null,
+            p_paid: paye,
+            p_method: outil.payment_method,
+        });
+        if (error) {
+            setErreur(error.message);
+            return;
+        }
+        setMsg("Matériel enregistré : écriture comptable créée.");
+        setOutil((o) => ({ ...o, name: "", unit_price: "", amount_paid: "" }));
+        void charger();
+    }
+
     if (!ferme) return null;
 
     return (
         <div className="flex flex-col gap-4">
-            <h1 className="text-xl font-bold">Stock d'aliments</h1>
+            <h1 className="text-xl font-bold">Stock & matériel</h1>
 
-            <div className="grid grid-cols-2 gap-3">
-                <button
-                    onClick={() => setOnglet("achat")}
-                    className={`btn ${onglet === "achat" ? "btn-primaire" : "btn-secondaire"}`}
-                >
-                    Achat
-                </button>
-                <button
-                    onClick={() => setOnglet("mouvement")}
-                    className={`btn ${onglet === "mouvement" ? "btn-primaire" : "btn-secondaire"}`}
-                >
-                    Perte / Retour
-                </button>
+            <div className="grid grid-cols-3 gap-2">
+                {(
+                    [
+                        ["achat", "Achat aliment"],
+                        ["mouvement", "Perte / Retour"],
+                        ["materiel", "Matériel"],
+                    ] as const
+                ).map(([k, label]) => (
+                    <button
+                        key={k}
+                        onClick={() => setOnglet(k)}
+                        className={`btn min-h-10! px-2! text-sm ${onglet === k ? "btn-primaire" : "btn-secondaire"}`}
+                    >
+                        {label}
+                    </button>
+                ))}
             </div>
 
             {onglet === "achat" ? (
@@ -273,7 +341,7 @@ export default function Stock() {
                         </button>
                     )}
                 </div>
-            ) : (
+            ) : onglet === "mouvement" ? (
                 <div className="carte flex flex-col gap-3">
                     <div className="grid grid-cols-2 gap-3">
                         <label className="flex flex-col gap-1">
@@ -340,7 +408,164 @@ export default function Stock() {
                         </button>
                     )}
                 </div>
-            )}
+            ) : onglet === "materiel" ? (
+                <div className="flex flex-col gap-3">
+                    <div className="carte flex flex-col gap-3">
+                        <p className="font-bold">Nouvel achat de matériel</p>
+                        <label className="flex flex-col gap-1">
+                            <span className="etiquette">Désignation</span>
+                            <input
+                                className="champ"
+                                value={outil.name}
+                                onChange={(e) =>
+                                    setOutil((o) => ({ ...o, name: e.target.value }))
+                                }
+                                placeholder="Ex : 10 mangeoires, thermomètre…"
+                            />
+                        </label>
+                        <div className="grid grid-cols-2 gap-3">
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">Quantité</span>
+                                <input
+                                    type="number"
+                                    min={1}
+                                    className="champ"
+                                    value={outil.quantity}
+                                    onChange={(e) =>
+                                        setOutil((o) => ({
+                                            ...o,
+                                            quantity: e.target.value,
+                                        }))
+                                    }
+                                />
+                            </label>
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">Prix unitaire (F)</span>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    className="champ"
+                                    value={outil.unit_price}
+                                    onChange={(e) =>
+                                        setOutil((o) => ({
+                                            ...o,
+                                            unit_price: e.target.value,
+                                        }))
+                                    }
+                                />
+                            </label>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">État</span>
+                                <select
+                                    className="champ"
+                                    value={outil.condition}
+                                    onChange={(e) =>
+                                        setOutil((o) => ({
+                                            ...o,
+                                            condition: e.target.value,
+                                        }))
+                                    }
+                                >
+                                    <option value="neuf">Neuf</option>
+                                    <option value="bon">Bon état</option>
+                                    <option value="a_reparer">À réparer</option>
+                                </select>
+                            </label>
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">Durée d'usage (mois)</span>
+                                <input
+                                    type="number"
+                                    min={1}
+                                    className="champ"
+                                    value={outil.useful_months}
+                                    onChange={(e) =>
+                                        setOutil((o) => ({
+                                            ...o,
+                                            useful_months: e.target.value,
+                                        }))
+                                    }
+                                />
+                            </label>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">
+                                    Montant payé (F) — total{" "}
+                                    {formatMontant(
+                                        (Number(outil.quantity) || 0) *
+                                            (Number(outil.unit_price) || 0)
+                                    )}
+                                </span>
+                                <input
+                                    type="number"
+                                    min={0}
+                                    className="champ"
+                                    value={outil.amount_paid}
+                                    onChange={(e) =>
+                                        setOutil((o) => ({
+                                            ...o,
+                                            amount_paid: e.target.value,
+                                        }))
+                                    }
+                                />
+                            </label>
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">Paiement</span>
+                                <select
+                                    className="champ"
+                                    value={outil.payment_method}
+                                    onChange={(e) =>
+                                        setOutil((o) => ({
+                                            ...o,
+                                            payment_method: e.target.value,
+                                        }))
+                                    }
+                                >
+                                    <option value="especes">Espèces</option>
+                                    <option value="mobile_money">Mobile money</option>
+                                    <option value="virement">Virement</option>
+                                </select>
+                            </label>
+                        </div>
+                        {peutEcrire && (
+                            <button onClick={envoyerOutil} className="btn-primaire">
+                                Enregistrer le matériel
+                            </button>
+                        )}
+                    </div>
+
+                    <section className="flex flex-col gap-2">
+                        <h2 className="font-bold">Matériel de la ferme</h2>
+                        {outils.length === 0 && (
+                            <p className="carte text-slate-600">
+                                Aucun matériel enregistré.
+                            </p>
+                        )}
+                        {outils.map((t) => (
+                            <div key={t.id} className="carte">
+                                <div className="flex items-center justify-between">
+                                    <div>
+                                        <p className="font-semibold">{t.name}</p>
+                                        <p className="text-sm text-slate-500">
+                                            {t.quantity} ×{" "}
+                                            {formatMontant(t.unit_price)} F ·{" "}
+                                            {ETATS_OUTIL[t.condition] ?? t.condition}
+                                            {t.useful_months
+                                                ? ` · ~${t.useful_months} mois d'usage`
+                                                : ""}
+                                        </p>
+                                    </div>
+                                    <span className="text-lg font-bold text-green-800">
+                                        {formatMontant(t.total_price)} F
+                                    </span>
+                                </div>
+                            </div>
+                        ))}
+                    </section>
+                </div>
+            ) : null}
 
             {erreur && (
                 <p className="rounded-xl bg-red-50 p-3 text-sm font-medium text-red-800">
@@ -360,21 +585,39 @@ export default function Stock() {
                         Aucun aliment enregistré. Ajoutez un achat pour commencer.
                     </p>
                 )}
-                {stocks.map((s) => (
-                    <div key={s.feed_id} className="carte">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="font-semibold">{s.name}</p>
-                                <p className="text-sm text-slate-500">
-                                    {formatKg(Number(s.stock_kg))}
-                                </p>
+                {stocks.map((s) => {
+                    const kg = Number(s.stock_kg);
+                    const sacs =
+                        s.bag_weight_kg > 0 ? kg / Number(s.bag_weight_kg) : null;
+                    const valeur =
+                        s.price_per_kg != null ? kg * Number(s.price_per_kg) : null;
+                    return (
+                        <div key={s.feed_id} className="carte">
+                            <div className="flex items-center justify-between">
+                                <div>
+                                    <p className="font-semibold">{s.name}</p>
+                                    <p className="text-sm text-slate-500">
+                                        {sacs !== null
+                                            ? `≈ ${sacs.toFixed(1)} sac(s) de ${s.bag_weight_kg} kg`
+                                            : formatKg(kg)}
+                                        {s.price_per_kg != null &&
+                                            ` · ${formatMontant(Number(s.price_per_kg))} F/kg`}
+                                    </p>
+                                </div>
+                                <div className="text-right">
+                                    <p className="text-lg font-bold text-green-800">
+                                        {Math.round(kg)} kg
+                                    </p>
+                                    {valeur !== null && (
+                                        <p className="text-xs text-slate-500">
+                                            ≈ {formatMontant(valeur)} F
+                                        </p>
+                                    )}
+                                </div>
                             </div>
-                            <span className="text-lg font-bold text-green-800">
-                                {Math.round(Number(s.stock_kg))} kg
-                            </span>
                         </div>
-                    </div>
-                ))}
+                    );
+                })}
             </section>
         </div>
     );

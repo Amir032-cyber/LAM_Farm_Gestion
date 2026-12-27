@@ -95,6 +95,19 @@ export interface StockVue {
     name: string;
     bag_weight_kg: number;
     stock_kg: number;
+    price_per_kg?: number | null;
+}
+
+export interface Outil {
+    id: string;
+    farm_id: string;
+    name: string;
+    quantity: number;
+    unit_price: number;
+    total_price: number;
+    condition: string;
+    purchase_date: string;
+    useful_months: number | null;
 }
 
 export interface Vente {

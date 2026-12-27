@@ -1,6 +1,6 @@
 {
-    "name": "LAM Farm — Gestion avicole",
-    "short_name": "LAM Farm",
+    "name": "AvicultPro — Gestion avicole",
+    "short_name": "AvicultPro",
     "description": "Registre d'élevage, journal des recettes/dépenses et stocks pour ferme avicole.",
     "start_url": "/tableau-de-bord",
     "scope": "/",

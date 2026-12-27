@@ -79,7 +79,7 @@ export default function Connexion() {
     return (
         <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center gap-6 p-6">
             <div className="text-center">
-                <h1 className="text-3xl font-bold text-green-800">LAM Farm</h1>
+                <h1 className="text-3xl font-bold text-green-800">AvicultPro</h1>
                 <p className="mt-1 text-slate-600">
                     Gestion de votre ferme avicole
                 </p>

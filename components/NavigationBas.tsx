@@ -31,7 +31,7 @@ export default function NavigationBas() {
             <header className="sticky top-0 z-40 flex items-center justify-between bg-green-800 px-4 py-3 text-white">
                 <div className="min-w-0">
                     <p className="truncate text-lg font-bold">
-                        {ferme?.name ?? "LAM Farm"}
+                        {ferme?.name ?? "AvicultPro"}
                     </p>
                     {role && (
                         <p className="text-xs capitalize text-green-100">

@@ -3,7 +3,7 @@ import "./globals.css";
 import ServiceWorker from "@/components/ServiceWorker";
 
 export const metadata: Metadata = {
-    title: "LAM Farm — Gestion de ferme avicole",
+    title: "AvicultPro — Gestion de ferme avicole",
     description:
         "Registre d'élevage, journal des recettes et dépenses, stocks et suivi sanitaire pour votre ferme avicole.",
     manifest: "/manifest.webmanifest",

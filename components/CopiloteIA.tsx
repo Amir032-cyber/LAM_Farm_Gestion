@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Bot, Send, X } from "lucide-react";
+import { BadgeCheck, Bot, Send, X } from "lucide-react";
 import { useFerme } from "@/lib/ferme";
 
 interface Message {
@@ -10,7 +10,7 @@ interface Message {
 }
 
 /**
- * Copilote LAM.AI — interface conversationnelle.
+ * Copilote Avicult IA — interface conversationnelle.
  * L'appel au Worker IA (/api/assistant) sera branché à l'étape 4 ;
  * en attendant, l'écran reste fonctionnel et la saisie manuelle prime.
  */
@@ -21,7 +21,7 @@ export default function CopiloteIA() {
         {
             role: "assistant",
             contenu:
-                "Bonjour, je suis LAM.AI. Je peux consulter vos chiffres et préparer des actions (achats, ventes, registre). L'assistant est en cours de déploiement — vous pouvez déjà tout saisir depuis les écrans.",
+                "Bonjour, je suis Avicult IA. Je peux consulter vos chiffres et préparer des actions (achats, ventes, registre). L'assistant est en cours de déploiement — vous pouvez déjà tout saisir depuis les écrans.",
         },
     ]);
     const [envoi, setEnvoi] = useState(false);
@@ -51,7 +51,7 @@ export default function CopiloteIA() {
                     role: "assistant",
                     contenu:
                         data?.message ??
-                        "LAM.AI n'est pas encore connecté. Utilisez les écrans ou réessayez plus tard.",
+                        "Avicult IA n'est pas encore connecté. Utilisez les écrans ou réessayez plus tard.",
                 },
             ]);
         } catch {
@@ -60,7 +60,7 @@ export default function CopiloteIA() {
                 {
                     role: "assistant",
                     contenu:
-                        "Pas de réseau : LAM.AI nécessite une connexion. Vos saisies restent enregistrées localement.",
+                        "Pas de réseau : Avicult IA nécessite une connexion. Vos saisies restent enregistrées localement.",
                 },
             ]);
         } finally {
@@ -75,17 +75,30 @@ export default function CopiloteIA() {
             {!ouvert && (
                 <button
                     onClick={() => setOuvert(true)}
-                    aria-label="Ouvrir LAM.AI"
+                    aria-label="Ouvrir Avicult IA"
                     className="fixed bottom-20 right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-green-700 text-white shadow-lg hover:bg-green-800"
                 >
                     <Bot size={26} />
+                    <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-white shadow">
+                        <BadgeCheck size={16} className="text-green-700" />
+                    </span>
                 </button>
             )}
 
             {ouvert && (
                 <div className="fixed inset-x-3 bottom-20 top-16 z-40 flex flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-300 sm:inset-x-auto sm:right-4 sm:w-96">
                     <div className="flex items-center justify-between bg-green-800 px-4 py-3 text-white">
-                        <p className="font-bold">LAM.AI</p>
+                        <p className="flex items-center gap-1.5 font-bold">
+                            Avicult IA
+                            <BadgeCheck
+                                size={16}
+                                className="text-sky-300"
+                                aria-label="Assistant vérifié"
+                            />
+                        </p>
+                        <span className="text-[10px] font-medium uppercase tracking-wide text-green-200">
+                            Vérifié
+                        </span>
                         <button
                             onClick={() => setOuvert(false)}
                             aria-label="Fermer"
@@ -109,7 +122,7 @@ export default function CopiloteIA() {
                         ))}
                         {envoi && (
                             <p className="text-xs text-slate-500">
-                                LAM.AI réfléchit…
+                                Avicult IA réfléchit…
                             </p>
                         )}
                     </div>

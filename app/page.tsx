@@ -16,7 +16,7 @@ export default function Accueil() {
 
     return (
         <main className="flex min-h-dvh items-center justify-center">
-            <p className="text-lg font-semibold text-green-800">LAM Farm…</p>
+            <p className="text-lg font-semibold text-green-800">AvicultPro…</p>
         </main>
     );
 }

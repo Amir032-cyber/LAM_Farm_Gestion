@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
-/** Confirmation d'une proposition LAM.AI — exécutée par execute_proposal() en base. */
+/** Confirmation d'une proposition Avicult IA — exécutée par execute_proposal() en base. */
 export async function POST(req: Request) {
     const supabase = await createClient();
     const { proposalId } = (await req.json().catch(() => ({}))) as {

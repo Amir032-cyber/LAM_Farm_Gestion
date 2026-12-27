@@ -696,7 +696,14 @@ select f.farm_id, f.id as feed_id, f.name, f.bag_weight_kg,
         where m.feed_id = f.id), 0)
     - coalesce((select sum(d.feed_kg)
         from public.daily_logs d
-        where d.feed_id = f.id), 0) as stock_kg
+        where d.feed_id = f.id), 0) as stock_kg,
+    (select case when sum(m.quantity_kg) > 0
+            then round(sum(m.total_price)::numeric / sum(m.quantity_kg))
+            else null end
+        from public.feed_stock_movements m
+        where m.feed_id = f.id
+          and m.kind = 'entree_achat'
+          and m.total_price > 0) as price_per_kg
 from public.feeds f;
 
 -- Effectif présent par bande (morts cumulés ; les sorties sont gérées à la clôture)

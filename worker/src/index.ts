@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/workers-types" />
 /**
- * LAM.AI — Worker Cloudflare
+ * Avicult IA — Worker Cloudflare
  * - POST /assistant        : message utilisateur → réponse ou proposition
  * - POST /assistant/confirm: exécute une proposition confirmée (execute_proposal)
  * - scheduled              : bilans automatiques (jour/semaine/mois/année)
@@ -10,7 +10,7 @@
  * - Les lectures passent avec le JWT utilisateur (RLS appliquée).
  * - Les écritures créent une ai_proposal ; execute_proposal() en base
  *   revérifie auteur, statut et expiration dans une transaction.
- * - service_role ne sert qu'aux crons, jamais aux requêtes LAM.AI.
+ * - service_role ne sert qu'aux crons, jamais aux requêtes Avicult IA.
  */
 
 interface Env {
@@ -32,7 +32,7 @@ const ROLES_ARGENT: Role[] = ["proprietaire", "gestionnaire", "comptable"];
 const ROLES_SAISIE: Role[] = ["proprietaire", "gestionnaire", "ouvrier"];
 const ROLES_SANTE: Role[] = ["proprietaire", "gestionnaire", "veterinaire"];
 
-const INSTRUCTIONS = `Tu es LAM.AI, l'assistant d'une ferme avicole.
+const INSTRUCTIONS = `Tu es Avicult IA, l'assistant d'une ferme avicole.
 Réponds en français simple et court.
 Utilise uniquement les outils fournis et les chiffres qu'ils renvoient.
 Si une information manque ou est ambiguë, pose une seule question.
@@ -425,7 +425,7 @@ export default {
         if (req.method === "POST" && url.pathname === "/assistant/confirm") {
             return handleConfirm(req, env);
         }
-        return new Response("LAM.AI — ok", { status: 200 });
+        return new Response("Avicult IA — ok", { status: 200 });
     },
 
     async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
@@ -544,7 +544,7 @@ async function handleAssistant(req: Request, env: Env): Promise<Response> {
         });
     } catch (err) {
         return json(
-            { message: "LAM.AI est indisponible. Vous pouvez saisir depuis les écrans." },
+            { message: "Avicult IA est indisponible. Vous pouvez saisir depuis les écrans." },
             502
         );
     }

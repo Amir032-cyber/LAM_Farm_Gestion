@@ -208,7 +208,7 @@ export default function Parametres() {
 
             {estProprio && audit.length > 0 && (
                 <section className="carte">
-                    <h2 className="mb-2 font-bold">Actions de LAM.AI</h2>
+                    <h2 className="mb-2 font-bold">Actions de Avicult IA</h2>
                     <ul className="flex flex-col gap-1 text-sm">
                         {audit.map((a) => (
                             <li

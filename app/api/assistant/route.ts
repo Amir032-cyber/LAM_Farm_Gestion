@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
 /**
- * Passerelle vers le Worker IA (LAM.AI).
+ * Passerelle vers le Worker IA (Avicult IA).
  * Le Worker vérifie le JWT Supabase et applique les droits de l'utilisateur.
  * Sans Worker configuré, renvoie un message explicite (l'app reste utilisable).
  */
@@ -22,7 +22,7 @@ export async function POST(req: Request) {
     if (!workerUrl) {
         return NextResponse.json({
             message:
-                "LAM.AI n'est pas encore déployé. Vous pouvez tout saisir depuis les écrans : registre, argent, stock, ventes et santé.",
+                "Avicult IA n'est pas encore déployé. Vous pouvez tout saisir depuis les écrans : registre, argent, stock, ventes et santé.",
         });
     }
 
@@ -38,10 +38,10 @@ export async function POST(req: Request) {
             body: JSON.stringify(body),
         });
         const data = await res.json().catch(() => null);
-        return NextResponse.json(data ?? { message: "Réponse vide de LAM.AI." });
+        return NextResponse.json(data ?? { message: "Réponse vide de Avicult IA." });
     } catch {
         return NextResponse.json(
-            { message: "LAM.AI est indisponible. Réessayez plus tard." },
+            { message: "Avicult IA est indisponible. Réessayez plus tard." },
             { status: 502 }
         );
     }
