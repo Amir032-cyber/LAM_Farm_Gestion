@@ -291,6 +291,24 @@ export default function Parametres() {
                         <dt className="etiquette">Œufs / plateau</dt>
                         <dd className="font-semibold">{ferme.eggs_per_tray}</dd>
                     </div>
+                    <div>
+                        <dt className="etiquette">Téléphone</dt>
+                        <dd className="font-semibold">{ferme.phone ?? "—"}</dd>
+                    </div>
+                    <div>
+                        <dt className="etiquette">Adresse</dt>
+                        <dd className="font-semibold">{ferme.address ?? "—"}</dd>
+                    </div>
+                    <div>
+                        <dt className="etiquette">Registre (RC)</dt>
+                        <dd className="font-semibold">{ferme.rc_number ?? "—"}</dd>
+                    </div>
+                    <div>
+                        <dt className="etiquette">Signature</dt>
+                        <dd className="font-semibold">
+                            {ferme.signature_path ? "Configurée ✓" : "Non définie"}
+                        </dd>
+                    </div>
                 </dl>
             </section>
 
