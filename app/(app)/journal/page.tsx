@@ -72,6 +72,7 @@ export default function Journal() {
     const [erreur, setErreur] = useState<string | null>(null);
     const [annulation, setAnnulation] = useState<EcritureJournal | null>(null);
     const [motif, setMotif] = useState("");
+    const [preuve, setPreuve] = useState<File | null>(null);
     const [filtreType, setFiltreType] = useState<"tout" | "recette" | "depense">("tout");
     const [filtreCat, setFiltreCat] = useState("toutes");
     const [recherche, setRecherche] = useState("");
@@ -144,8 +145,24 @@ export default function Journal() {
             setErreur("Libellé et montant entier positif obligatoires.");
             return;
         }
+        const opId = crypto.randomUUID();
+        let attachment: string | null = null;
+        if (preuve) {
+            const ext =
+                preuve.name.split(".").pop()?.toLowerCase() || "jpg";
+            attachment = `${ferme.id}/journal/${opId}.${ext}`;
+            const { error: upErr } = await supabase.storage
+                .from("preuves")
+                .upload(attachment, preuve, {
+                    contentType: preuve.type || "image/jpeg",
+                });
+            if (upErr) {
+                setErreur(upErr.message);
+                return;
+            }
+        }
         const { error } = await supabase.rpc("record_journal_entry", {
-            p_op: crypto.randomUUID(),
+            p_op: opId,
             p_farm: ferme.id,
             p_date: form.date,
             p_label: form.label.trim(),
@@ -154,7 +171,7 @@ export default function Journal() {
             p_amount: montant,
             p_method: form.method,
             p_batch: form.batch_id || null,
-            p_attachment: null,
+            p_attachment: attachment,
         });
         if (error) {
             setErreur(error.message);
@@ -162,6 +179,7 @@ export default function Journal() {
         }
         setMsg("Écriture enregistrée.");
         setForm((f) => ({ ...f, label: "", amount: "" }));
+        setPreuve(null);
         void charger();
     }
 
@@ -180,6 +198,17 @@ export default function Journal() {
         setMotif("");
         setMsg("Écriture annulée (contre-passation créée).");
         void charger();
+    }
+
+    async function voirPreuve(chemin: string) {
+        const { data, error } = await supabase.storage
+            .from("preuves")
+            .createSignedUrl(chemin, 3600);
+        if (error || !data) {
+            setErreur("Impossible d'ouvrir la preuve.");
+            return;
+        }
+        window.open(data.signedUrl, "_blank");
     }
 
     function exporterCsv() {
@@ -340,6 +369,18 @@ export default function Journal() {
                                             motif : {e.reason}
                                         </span>
                                     )}
+                                    {e.attachment_path && (
+                                        <button
+                                            onClick={() =>
+                                                void voirPreuve(
+                                                    e.attachment_path!
+                                                )
+                                            }
+                                            className="mt-0.5 block text-xs font-semibold text-green-800 underline"
+                                        >
+                                            📎 Voir la preuve
+                                        </button>
+                                    )}
                                 </td>
                                 <td className="py-2 pr-2 text-right text-green-700">
                                     {e.direction === "recette"
@@ -461,6 +502,7 @@ export default function Journal() {
                                 <option value="mobile_money">Mobile money</option>
                                 <option value="virement">Virement</option>
                                 <option value="cheque">Chèque</option>
+                                <option value="depot_banque">Dépôt banque</option>
                             </select>
                         </label>
                         <label className="flex flex-col gap-1">
@@ -497,6 +539,25 @@ export default function Journal() {
                                 </option>
                             ))}
                         </select>
+                    </label>
+                    <label className="flex flex-col gap-1">
+                        <span className="etiquette">
+                            Preuve (photo, facultatif)
+                        </span>
+                        <input
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            className="champ file:mr-3 file:rounded-lg file:border-0 file:bg-green-800 file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-white"
+                            onChange={(e) =>
+                                setPreuve(e.target.files?.[0] ?? null)
+                            }
+                        />
+                        {preuve && (
+                            <span className="text-xs text-green-800">
+                                📎 {preuve.name}
+                            </span>
+                        )}
                     </label>
 
                     {erreur && (

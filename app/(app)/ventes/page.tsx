@@ -4,23 +4,39 @@ import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatDate, formatMontant, aujourdHuiISO } from "@/lib/calculs";
-import type { Bande, Vente } from "@/lib/types";
+import type { Bande, ProduitVente, Vente } from "@/lib/types";
 
-const PRODUITS = [
-    "plateaux_oeufs",
-    "oeufs_casses",
-    "volailles_vives",
-    "poulets_reformes",
-    "fumier",
-    "autres",
+/** Produits proposés à la première utilisation — le propriétaire les ajuste ensuite. */
+const PRODUITS_DEFAUT: {
+    slug: string;
+    label: string;
+    unit_label: string;
+    kind: ProduitVente["kind"];
+    default_price: number;
+    sort_order: number;
+}[] = [
+    { slug: "plateaux_oeufs", label: "Plateau d'œufs (30)", unit_label: "plateau", kind: "oeufs", default_price: 2600, sort_order: 1 },
+    { slug: "oeufs_comptant", label: "Œufs au comptant", unit_label: "pièce", kind: "oeufs", default_price: 100, sort_order: 2 },
+    { slug: "oeufs_blancs", label: "Œufs blancs", unit_label: "plateau", kind: "oeufs", default_price: 2600, sort_order: 3 },
+    { slug: "oeufs_rouges", label: "Œufs rouges", unit_label: "plateau", kind: "oeufs", default_price: 2800, sort_order: 4 },
+    { slug: "oeufs_casses", label: "Œufs cassés", unit_label: "kg", kind: "oeufs", default_price: 500, sort_order: 5 },
+    { slug: "volailles", label: "Volailles", unit_label: "tête", kind: "volaille", default_price: 2500, sort_order: 6 },
+    { slug: "poulets_reformes", label: "Poulets réformés", unit_label: "tête", kind: "volaille", default_price: 2000, sort_order: 7 },
+    { slug: "fientes", label: "Fientes", unit_label: "sac", kind: "fumier", default_price: 4000, sort_order: 8 },
+    { slug: "autres", label: "Autre", unit_label: "unité", kind: "autre", default_price: 0, sort_order: 9 },
 ];
 
 const LABELS: Record<string, string> = {
     plateaux_oeufs: "Plateaux d'œufs",
+    oeufs_comptant: "Œufs au comptant",
+    oeufs_blancs: "Œufs blancs",
+    oeufs_rouges: "Œufs rouges",
     oeufs_casses: "Œufs cassés",
+    volailles: "Volailles",
     volailles_vives: "Volailles",
     poulets_reformes: "Poulets réformés",
     fumier: "Fientes",
+    fientes: "Fientes",
     autres: "Autre",
 };
 
@@ -29,6 +45,7 @@ export default function Ventes() {
     const supabase = createClient();
     const [ventes, setVentes] = useState<Vente[]>([]);
     const [bandes, setBandes] = useState<Bande[]>([]);
+    const [produits, setProduits] = useState<ProduitVente[]>([]);
     const [clients, setClients] = useState<{ id: string; name: string }[]>([]);
     const [encaisse, setEncaisse] = useState<Map<string, number>>(new Map());
     const [form, setForm] = useState({
@@ -45,6 +62,7 @@ export default function Ventes() {
     const [msg, setMsg] = useState<string | null>(null);
     const [erreur, setErreur] = useState<string | null>(null);
     const [envoi, setEnvoi] = useState(false);
+    const [preuve, setPreuve] = useState<File | null>(null);
 
     const peutEcrire =
         role === "proprietaire" ||
@@ -53,7 +71,13 @@ export default function Ventes() {
 
     const charger = useCallback(async () => {
         if (!ferme) return;
-        const [{ data: vs }, { data: bs }, { data: cs }, { data: ps }] =
+        const [
+            { data: vs },
+            { data: bs },
+            { data: cs },
+            { data: ps },
+            { data: pr },
+        ] =
             await Promise.all([
                 supabase
                     .from("sales")
@@ -74,6 +98,12 @@ export default function Ventes() {
                     .from("payments")
                     .select("sale_id, amount")
                     .eq("farm_id", ferme.id),
+                supabase
+                    .from("products")
+                    .select("*")
+                    .eq("farm_id", ferme.id)
+                    .eq("active", true)
+                    .order("sort_order"),
             ]);
         setVentes((vs as Vente[]) ?? []);
         setBandes((bs as Bande[]) ?? []);
@@ -83,7 +113,34 @@ export default function Ventes() {
             m.set(p.sale_id, (m.get(p.sale_id) ?? 0) + Number(p.amount));
         }
         setEncaisse(m);
-    }, [ferme, supabase]);
+
+        // Première utilisation : proposer les produits standards
+        let listeProduits = (pr as ProduitVente[]) ?? [];
+        if (listeProduits.length === 0 && peutEcrire) {
+            await supabase.from("products").insert(
+                PRODUITS_DEFAUT.map((p) => ({ ...p, farm_id: ferme.id }))
+            );
+            const { data: pr2 } = await supabase
+                .from("products")
+                .select("*")
+                .eq("farm_id", ferme.id)
+                .eq("active", true)
+                .order("sort_order");
+            listeProduits = (pr2 as ProduitVente[]) ?? [];
+        }
+        setProduits(listeProduits);
+        if (
+            listeProduits.length > 0 &&
+            !listeProduits.some((p) => p.slug === form.product)
+        ) {
+            const premier = listeProduits[0];
+            setForm((f) => ({
+                ...f,
+                product: premier.slug,
+                unit_price: String(premier.default_price || ""),
+            }));
+        }
+    }, [ferme, supabase, peutEcrire]);
 
     useEffect(() => {
         void charger();
@@ -133,8 +190,9 @@ export default function Ventes() {
 
         setEnvoi(true);
         try {
+            const opId = crypto.randomUUID();
             const { error } = await supabase.rpc("record_sale", {
-                p_op: crypto.randomUUID(),
+                p_op: opId,
                 p_farm: ferme.id,
                 p_customer: customerId,
                 p_batch: form.batch_id || null,
@@ -147,6 +205,24 @@ export default function Ventes() {
                 p_method: form.payment_method,
             });
             if (error) throw error;
+
+            // Photo de preuve (ticket, reçu, capture mobile money…)
+            if (preuve) {
+                const ext =
+                    preuve.name.split(".").pop()?.toLowerCase() || "jpg";
+                const chemin = `${ferme.id}/ventes/${opId}.${ext}`;
+                const { error: upErr } = await supabase.storage
+                    .from("preuves")
+                    .upload(chemin, preuve, {
+                        contentType: preuve.type || "image/jpeg",
+                    });
+                if (upErr) throw upErr;
+                await supabase
+                    .from("sales")
+                    .update({ attachment_path: chemin })
+                    .eq("id", opId);
+            }
+
             const reste = total - paye;
             setMsg(
                 reste > 0
@@ -160,12 +236,24 @@ export default function Ventes() {
                 amount_paid: "",
                 customer_name: "",
             }));
+            setPreuve(null);
             void charger();
         } catch (err) {
             setErreur(err instanceof Error ? err.message : "Vente impossible.");
         } finally {
             setEnvoi(false);
         }
+    }
+
+    async function voirPreuve(chemin: string) {
+        const { data, error } = await supabase.storage
+            .from("preuves")
+            .createSignedUrl(chemin, 3600);
+        if (error || !data) {
+            setErreur("Impossible d'ouvrir la preuve.");
+            return;
+        }
+        window.open(data.signedUrl, "_blank");
     }
 
     return (
@@ -200,13 +288,26 @@ export default function Ventes() {
                             <select
                                 className="champ"
                                 value={form.product}
-                                onChange={(e) =>
-                                    setForm((f) => ({ ...f, product: e.target.value }))
-                                }
+                                onChange={(e) => {
+                                    const slug = e.target.value;
+                                    const p = produits.find((x) => x.slug === slug);
+                                    setForm((f) => ({
+                                        ...f,
+                                        product: slug,
+                                        unit_price: p?.default_price
+                                            ? String(p.default_price)
+                                            : f.unit_price,
+                                    }));
+                                }}
                             >
-                                {PRODUITS.map((p) => (
-                                    <option key={p} value={p}>
-                                        {LABELS[p]}
+                                {produits.length === 0 && (
+                                    <option value={form.product}>
+                                        {LABELS[form.product] ?? form.product}
+                                    </option>
+                                )}
+                                {produits.map((p) => (
+                                    <option key={p.slug} value={p.slug}>
+                                        {p.label} — {formatMontant(p.default_price)} F
                                     </option>
                                 ))}
                             </select>
@@ -231,7 +332,13 @@ export default function Ventes() {
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                         <label className="flex flex-col gap-1">
-                            <span className="etiquette">Quantité</span>
+                            <span className="etiquette">
+                                Quantité
+                                {produits.find((p) => p.slug === form.product)
+                                    ?.unit_label
+                                    ? ` (${produits.find((p) => p.slug === form.product)!.unit_label})`
+                                    : ""}
+                            </span>
                             <input
                                 required
                                 type="number"
@@ -341,9 +448,29 @@ export default function Ventes() {
                                 <option value="mobile_money">Mobile money</option>
                                 <option value="virement">Virement</option>
                                 <option value="cheque">Chèque</option>
+                                <option value="depot_banque">Dépôt banque</option>
                             </select>
                         </label>
                     </div>
+                    <label className="flex flex-col gap-1">
+                        <span className="etiquette">
+                            Preuve (photo, facultatif)
+                        </span>
+                        <input
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            className="champ file:mr-3 file:rounded-lg file:border-0 file:bg-green-800 file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-white"
+                            onChange={(e) =>
+                                setPreuve(e.target.files?.[0] ?? null)
+                            }
+                        />
+                        {preuve && (
+                            <span className="text-xs text-green-800">
+                                📎 {preuve.name} — sera jointe à la vente
+                            </span>
+                        )}
+                    </label>
                     {erreur && (
                         <p className="rounded-xl bg-red-50 p-3 text-sm font-medium text-red-800">
                             {erreur}
@@ -374,13 +501,28 @@ export default function Ventes() {
                             <div className="flex items-center justify-between">
                                 <div>
                                     <p className="font-semibold">
-                                        {LABELS[v.product] ?? v.product} ×{" "}
-                                        {v.quantity}
+                                        {produits.find((p) => p.slug === v.product)
+                                            ?.label ??
+                                            LABELS[v.product] ??
+                                            v.product}{" "}
+                                        × {v.quantity}
                                     </p>
                                     <p className="text-sm text-slate-500">
                                         {formatDate(v.sale_date)}
                                         {bande ? ` · ${bande.code}` : ""}
                                     </p>
+                                    {v.attachment_path && (
+                                        <button
+                                            onClick={() =>
+                                                void voirPreuve(
+                                                    v.attachment_path!
+                                                )
+                                            }
+                                            className="mt-1 text-xs font-semibold text-green-800 underline"
+                                        >
+                                            📎 Voir la preuve
+                                        </button>
+                                    )}
                                 </div>
                                 <div className="text-right">
                                     <p className="font-bold">

@@ -9,7 +9,12 @@ export type RoleMembre =
 
 export type StatutBande = "active" | "terminee" | "vendue";
 export type TypeBande = "pondeuses" | "chair" | "poussins";
-export type ModePaiement = "especes" | "mobile_money" | "virement" | "cheque";
+export type ModePaiement =
+    | "especes"
+    | "mobile_money"
+    | "virement"
+    | "cheque"
+    | "depot_banque";
 
 export interface Ferme {
     id: string;
@@ -161,6 +166,19 @@ export interface Outil {
     useful_months: number | null;
 }
 
+/** Produit vendable géré par la ferme (œufs, volailles, fientes…). */
+export interface ProduitVente {
+    id: string;
+    farm_id: string;
+    slug: string;
+    label: string;
+    unit_label: string;
+    kind: "oeufs" | "volaille" | "fumier" | "autre";
+    default_price: number;
+    active: boolean;
+    sort_order: number;
+}
+
 export interface Vente {
     id: string;
     farm_id: string;
@@ -173,6 +191,7 @@ export interface Vente {
     total: number;
     due_date: string | null;
     cancelled_at: string | null;
+    attachment_path?: string | null;
 }
 
 export interface Soin {

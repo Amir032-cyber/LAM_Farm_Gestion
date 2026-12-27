@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatDate } from "@/lib/calculs";
-import type { Membre, RoleMembre } from "@/lib/types";
+import type { Membre, ProduitVente, RoleMembre } from "@/lib/types";
 
 const ROLES: { value: RoleMembre; label: string }[] = [
     { value: "gestionnaire", label: "Gestionnaire" },
@@ -24,9 +24,89 @@ export default function Parametres() {
     const [audit, setAudit] = useState<
         { id: number; tool: string; status: string; created_at: string }[]
     >([]);
+    const [produits, setProduits] = useState<ProduitVente[]>([]);
+    const [produitForm, setProduitForm] = useState({
+        label: "",
+        unit_label: "unité",
+        kind: "autre" as ProduitVente["kind"],
+        default_price: "",
+    });
+    const [prixBrouillon, setPrixBrouillon] = useState<Record<string, string>>({});
 
     const estProprio = role === "proprietaire";
     const estGestionnaire = role === "gestionnaire";
+    const gereProduits = estProprio || estGestionnaire;
+
+    const chargerProduits = useCallback(async () => {
+        if (!ferme) return;
+        const { data } = await supabase
+            .from("products")
+            .select("*")
+            .eq("farm_id", ferme.id)
+            .order("sort_order");
+        setProduits((data as ProduitVente[]) ?? []);
+    }, [ferme, supabase]);
+
+    useEffect(() => {
+        void chargerProduits();
+    }, [chargerProduits]);
+
+    async function ajouterProduit(e: React.FormEvent) {
+        e.preventDefault();
+        if (!ferme || !produitForm.label.trim()) return;
+        const slug =
+            produitForm.label
+                .toLowerCase()
+                .normalize("NFD")
+                .replace(/[̀-ͯ]/g, "")
+                .replace(/[^a-z0-9]+/g, "_")
+                .replace(/^_+|_+$/g, "")
+                .slice(0, 50) || "produit";
+        const { error } = await supabase.from("products").insert({
+            farm_id: ferme.id,
+            slug: `${slug}_${Date.now().toString(36)}`,
+            label: produitForm.label.trim(),
+            unit_label: produitForm.unit_label.trim() || "unité",
+            kind: produitForm.kind,
+            default_price: Number(produitForm.default_price) || 0,
+            sort_order: produits.length + 1,
+        });
+        if (error) setErreur(error.message);
+        else {
+            setProduitForm({
+                label: "",
+                unit_label: "unité",
+                kind: "autre",
+                default_price: "",
+            });
+            void chargerProduits();
+        }
+    }
+
+    async function majPrix(p: ProduitVente) {
+        const v = prixBrouillon[p.slug];
+        if (v === undefined) return;
+        const prix = Number(v);
+        if (!Number.isFinite(prix) || prix < 0) return;
+        await supabase
+            .from("products")
+            .update({ default_price: prix })
+            .eq("id", p.id);
+        void chargerProduits();
+    }
+
+    async function basculerActif(p: ProduitVente) {
+        await supabase
+            .from("products")
+            .update({ active: !p.active })
+            .eq("id", p.id);
+        void chargerProduits();
+    }
+
+    async function supprimerProduit(p: ProduitVente) {
+        await supabase.from("products").delete().eq("id", p.id);
+        void chargerProduits();
+    }
 
     const chargerAudit = useCallback(async () => {
         if (!ferme || !estProprio) return;
@@ -203,6 +283,143 @@ export default function Parametres() {
                     )}
                 </form>
             </section>
+
+            {gereProduits && (
+                <section className="carte">
+                    <h2 className="mb-1 font-bold">Produits vendus</h2>
+                    <p className="mb-3 text-sm text-slate-500">
+                        Gérez vos articles de vente : prix, unité, activation.
+                        Ces produits apparaissent dans le formulaire Ventes.
+                    </p>
+                    <form
+                        onSubmit={ajouterProduit}
+                        className="mb-4 flex flex-col gap-2 rounded-xl bg-slate-50 p-3"
+                    >
+                        <div className="grid grid-cols-2 gap-2">
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">Nom</span>
+                                <input
+                                    required
+                                    className="champ"
+                                    value={produitForm.label}
+                                    onChange={(e) =>
+                                        setProduitForm((f) => ({
+                                            ...f,
+                                            label: e.target.value,
+                                        }))
+                                    }
+                                    placeholder="Ex : Œufs blancs"
+                                />
+                            </label>
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">Unité</span>
+                                <input
+                                    className="champ"
+                                    value={produitForm.unit_label}
+                                    onChange={(e) =>
+                                        setProduitForm((f) => ({
+                                            ...f,
+                                            unit_label: e.target.value,
+                                        }))
+                                    }
+                                    placeholder="Ex : plateau, pièce"
+                                />
+                            </label>
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">Type</span>
+                                <select
+                                    className="champ"
+                                    value={produitForm.kind}
+                                    onChange={(e) =>
+                                        setProduitForm((f) => ({
+                                            ...f,
+                                            kind: e.target
+                                                .value as ProduitVente["kind"],
+                                        }))
+                                    }
+                                >
+                                    <option value="oeufs">Œufs</option>
+                                    <option value="volaille">Volailles</option>
+                                    <option value="fumier">Fientes</option>
+                                    <option value="autre">Autre</option>
+                                </select>
+                            </label>
+                            <label className="flex flex-col gap-1">
+                                <span className="etiquette">Prix (F)</span>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    className="champ"
+                                    value={produitForm.default_price}
+                                    onChange={(e) =>
+                                        setProduitForm((f) => ({
+                                            ...f,
+                                            default_price: e.target.value,
+                                        }))
+                                    }
+                                    placeholder="2600"
+                                />
+                            </label>
+                        </div>
+                        <button type="submit" className="btn-primaire">
+                            Ajouter le produit
+                        </button>
+                    </form>
+                    <ul className="flex flex-col gap-2">
+                        {produits.map((p) => (
+                            <li
+                                key={p.slug}
+                                className={`flex items-center justify-between gap-2 rounded-xl p-3 ${
+                                    p.active ? "bg-slate-50" : "bg-slate-100 opacity-60"
+                                }`}
+                            >
+                                <div className="min-w-0 flex-1">
+                                    <p className="truncate text-sm font-semibold">
+                                        {p.label}
+                                        <span className="ml-1 font-normal text-slate-500">
+                                            ({p.unit_label})
+                                        </span>
+                                    </p>
+                                </div>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    className="champ min-h-9! w-24! px-2! text-sm"
+                                    defaultValue={p.default_price}
+                                    onBlur={(e) => {
+                                        if (
+                                            e.target.value !==
+                                            String(p.default_price)
+                                        ) {
+                                            setPrixBrouillon((b) => ({
+                                                ...b,
+                                                [p.slug]: e.target.value,
+                                            }));
+                                            void majPrix(p);
+                                        }
+                                    }}
+                                />
+                                <button
+                                    onClick={() => void basculerActif(p)}
+                                    className={`rounded-lg px-2 py-1 text-xs font-semibold ${
+                                        p.active
+                                            ? "bg-green-100 text-green-800"
+                                            : "bg-slate-200 text-slate-600"
+                                    }`}
+                                >
+                                    {p.active ? "Actif" : "Inactif"}
+                                </button>
+                                <button
+                                    onClick={() => void supprimerProduit(p)}
+                                    className="text-xs font-semibold text-red-700 underline"
+                                >
+                                    Suppr.
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
 
             {(estProprio || estGestionnaire) && (
                 <section className="carte">
