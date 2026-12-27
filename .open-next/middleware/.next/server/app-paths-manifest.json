@@ -1,0 +1,20 @@
+{
+  "/(app)/bandes/page": "app/(app)/bandes/page.js",
+  "/(app)/bilans/page": "app/(app)/bilans/page.js",
+  "/(app)/creer-ferme/page": "app/(app)/creer-ferme/page.js",
+  "/(app)/journal/page": "app/(app)/journal/page.js",
+  "/(app)/parametres/page": "app/(app)/parametres/page.js",
+  "/(app)/plus/page": "app/(app)/plus/page.js",
+  "/(app)/registre/page": "app/(app)/registre/page.js",
+  "/(app)/sante/page": "app/(app)/sante/page.js",
+  "/(app)/stock/page": "app/(app)/stock/page.js",
+  "/(app)/tableau-de-bord/page": "app/(app)/tableau-de-bord/page.js",
+  "/(app)/ventes/page": "app/(app)/ventes/page.js",
+  "/(auth)/connexion/page": "app/(auth)/connexion/page.js",
+  "/_global-error/page": "app/_global-error/page.js",
+  "/_not-found/page": "app/_not-found/page.js",
+  "/api/assistant/confirm/route": "app/api/assistant/confirm/route.js",
+  "/api/assistant/route": "app/api/assistant/route.js",
+  "/favicon.ico/route": "app/favicon.ico/route.js",
+  "/page": "app/page.js"
+}
