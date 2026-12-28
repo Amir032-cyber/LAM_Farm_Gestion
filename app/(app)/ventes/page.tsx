@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatDate, formatMontant, aujourdHuiISO } from "@/lib/calculs";
 import { envoyerOuFile } from "@/lib/horsligne/db";
+import { miroirLire } from "@/lib/horsligne/miroir";
 import { avecCache } from "@/lib/horsligne/cache";
 import { telechargerCSV } from "@/lib/export";
 import type { Bande, ProduitVente, Vente } from "@/lib/types";
@@ -86,7 +87,7 @@ export default function Ventes() {
             }[];
             pr: ProduitVente[];
         };
-        const d = await avecCache<CacheVentes>(`ventes:${ferme.id}`, async () => {
+        let d = await avecCache<CacheVentes>(`ventes:${ferme.id}`, async () => {
             const [{ data: vs }, { data: bs }, { data: cs }, { data: ps }, { data: pr }] =
                 await Promise.all([
                     supabase
@@ -123,6 +124,41 @@ export default function Ventes() {
                 pr: (pr as ProduitVente[]) ?? [],
             };
         });
+        // Repli hors-ligne : miroir local IndexedDB quand rien n'est
+        // encore en cache (première ouverture sans réseau).
+        if (!d) {
+            const [vsM, bsM, csM, psM, prM] = await Promise.all([
+                miroirLire<Vente>("sales", ferme.id),
+                miroirLire<Bande>("batches", ferme.id),
+                miroirLire<{ id: string; name: string }>(
+                    "customers",
+                    ferme.id
+                ),
+                miroirLire<CacheVentes["ps"][number]>(
+                    "payments",
+                    ferme.id
+                ),
+                miroirLire<ProduitVente>("products", ferme.id),
+            ]);
+            d = {
+                vs: vsM
+                    .filter((v) => !v.cancelled_at)
+                    .sort((a, b) =>
+                        String(b.sale_date).localeCompare(
+                            String(a.sale_date)
+                        )
+                    )
+                    .slice(0, 100),
+                bs: bsM,
+                cs: csM,
+                ps: psM,
+                pr: prM
+                    .filter((p) => p.active !== false)
+                    .sort(
+                        (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)
+                    ),
+            };
+        }
         if (!d) return;
         const { vs, bs, cs, ps, pr } = d;
         setVentes(vs);

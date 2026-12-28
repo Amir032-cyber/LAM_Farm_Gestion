@@ -27,6 +27,7 @@ import {
 } from "@/lib/calculs";
 import type { Bande, LogJournalier, StockVue } from "@/lib/types";
 import { avecCache } from "@/lib/horsligne/cache";
+import { miroirLire } from "@/lib/horsligne/miroir";
 
 const ACTIONS = [
     { href: "/registre", label: "Registre", icon: BookOpen, teinte: "from-green-700 to-green-900" },
@@ -214,11 +215,87 @@ export default function TableauDeBord() {
             ]);
             return { bs, logs, jb, st, jmois, ventes, paiements, eff, logs30 };
         });
-        if (!brut) {
+        // Dernier recours hors-ligne : le miroir local IndexedDB
+        // (base de données de l'appareil) quand aucune requête n'a
+        // encore été mise en cache.
+        let brutFinal = brut;
+        if (!brutFinal) {
+            const [
+                bsM,
+                logsM,
+                jbM,
+                stM,
+                ventesM,
+                paiementsM,
+                effM,
+                logs30M,
+            ] = await Promise.all([
+                miroirLire<Bande>("batches", ferme.id),
+                miroirLire<LogJournalier & { log_date: string }>(
+                    "daily_logs",
+                    ferme.id
+                ),
+                miroirLire<{ balance: number; entry_date: string; direction?: string; amount?: number; created_at?: string }>(
+                    "v_journal_balance",
+                    ferme.id
+                ),
+                miroirLire<StockVue>("v_feed_stock", ferme.id),
+                miroirLire<{ id: string; total: number; cancelled_at: string | null }>(
+                    "sales",
+                    ferme.id
+                ),
+                miroirLire<{ sale_id: string; amount: number }>(
+                    "payments",
+                    ferme.id
+                ),
+                miroirLire<{ effectif_present: number; kind: string; status?: string }>(
+                    "v_batch_effectif",
+                    ferme.id
+                ),
+                miroirLire<{
+                    log_date: string;
+                    eggs_collected: number;
+                    dead_morning: number;
+                    dead_evening: number;
+                }>("daily_logs", ferme.id),
+            ]);
+            const jbTries = [...jbM].sort((a, b) =>
+                (b.entry_date + (b.created_at ?? "")).localeCompare(
+                    a.entry_date + (a.created_at ?? "")
+                )
+            );
+            brutFinal = {
+                bs: bsM.sort(
+                    (a, b) =>
+                        String(b.arrival_date).localeCompare(
+                            String(a.arrival_date)
+                        )
+                ),
+                logs: logsM.filter((l) => l.log_date === aujourdHuiISO()),
+                jb: jbTries.length
+                    ? [{ balance: jbTries[0].balance }]
+                    : null,
+                st: stM,
+                jmois: peutVoirArgent
+                    ? jbM.filter((e) => (e.entry_date ?? "") >= moisIso)
+                          .map((e) => ({
+                              direction: e.direction ?? "",
+                              amount: Number(e.amount ?? 0),
+                          }))
+                    : null,
+                ventes: ventesM
+                    .filter((v) => !v.cancelled_at)
+                    .map((v) => ({ id: v.id, total: v.total })),
+                paiements: paiementsM,
+                eff: effM.filter((e) => !e.status || e.status === "active"),
+                logs30: logs30M.filter((l) => l.log_date >= ilYA30Iso),
+            };
+        }
+        if (!brutFinal) {
             setChargement(false);
             return;
         }
-        const { bs, logs, jb, st, jmois, ventes, paiements, eff, logs30 } = brut;
+        const { bs, logs, jb, st, jmois, ventes, paiements, eff, logs30 } = brutFinal;
 
         setBandes((bs ?? []) as Bande[]);
         setAujourdhui((logs ?? []) as LogJournalier[]);

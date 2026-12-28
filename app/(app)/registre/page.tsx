@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { aujourdHuiISO } from "@/lib/calculs";
 import { avecCache } from "@/lib/horsligne/cache";
+import { miroirLire } from "@/lib/horsligne/miroir";
 import { enqueue } from "@/lib/horsligne/db";
 import MentionInput from "@/components/MentionInput";
 import type { Aliment, Bande, LogJournalier } from "@/lib/types";
@@ -82,7 +83,7 @@ export default function Registre() {
             ef: { batch_id: string; effectif_present: number }[];
             lf: LogJournalier[];
         };
-        const data = await avecCache<CacheRegistre>(`registre:${ferme.id}`, async () => {
+        let data = await avecCache<CacheRegistre>(`registre:${ferme.id}`, async () => {
             const [{ data: bs }, { data: fs }, { data: ef }, { data: lf }] =
                 await Promise.all([
                     supabase
@@ -115,6 +116,33 @@ export default function Registre() {
                 lf: (lf ?? []) as LogJournalier[],
             };
         });
+        // Repli hors-ligne : miroir local IndexedDB quand rien n'est
+        // encore en cache (première ouverture sans réseau).
+        if (!data) {
+            const [bsM, fsM, efM, lfM] = await Promise.all([
+                miroirLire<Bande>("batches", ferme.id),
+                miroirLire<Aliment>("feeds", ferme.id),
+                miroirLire<{
+                    batch_id: string;
+                    effectif_present: number;
+                }>("v_batch_effectif", ferme.id),
+                miroirLire<LogJournalier>("daily_logs", ferme.id),
+            ]);
+            data = {
+                bs: bsM.sort((a, b) =>
+                    String(b.arrival_date).localeCompare(
+                        String(a.arrival_date)
+                    )
+                ),
+                fs: fsM,
+                ef: efM,
+                lf: lfM
+                    .sort((a, b) =>
+                        String(b.log_date).localeCompare(String(a.log_date))
+                    )
+                    .slice(0, 10),
+            };
+        }
         if (!data) return;
         const { bs, fs, ef, lf } = data;
         setBandes(bs);
@@ -140,33 +168,46 @@ export default function Registre() {
             setExistant(null);
             return;
         }
-        supabase
-            .from("daily_logs")
-            .select("*")
-            .eq("batch_id", bandeId)
-            .eq("log_date", date)
-            .maybeSingle()
-            .then(({ data }) => {
-                const l = data as LogJournalier | null;
-                setExistant(l);
-                setAUneFiche(!!l);
-                opIdRef.current = l?.id ?? crypto.randomUUID();
-                if (l) {
-                    setMortsMatin(l.dead_morning);
-                    setMortsSoir(l.dead_evening);
-                    setAlimentKg(String(l.feed_kg || ""));
-                    setEau(l.water_l ? String(l.water_l) : "");
-                    const taille = ferme.eggs_per_tray;
-                    const intacts = l.eggs_collected;
-                    const pleins = Math.floor(intacts / taille);
-                    const rest = intacts % taille;
-                    setPlateauxSaisis(String(pleins));
-                    setIsoles(String(rest));
-                    setCasses(String(l.eggs_broken || ""));
-                    setNote(l.note ?? "");
-                    setFeedId(l.feed_id ?? "");
-                }
-            });
+        (async () => {
+            let l: LogJournalier | null = null;
+            if (navigator.onLine) {
+                const { data } = await supabase
+                    .from("daily_logs")
+                    .select("*")
+                    .eq("batch_id", bandeId)
+                    .eq("log_date", date)
+                    .maybeSingle();
+                l = (data as LogJournalier | null) ?? null;
+            }
+            if (!l) {
+                const logs = await miroirLire<LogJournalier>(
+                    "daily_logs",
+                    ferme.id
+                );
+                l =
+                    logs.find(
+                        (x) => x.batch_id === bandeId && x.log_date === date
+                    ) ?? null;
+            }
+            setExistant(l);
+            setAUneFiche(!!l);
+            opIdRef.current = l?.id ?? crypto.randomUUID();
+            if (l) {
+                setMortsMatin(l.dead_morning);
+                setMortsSoir(l.dead_evening);
+                setAlimentKg(String(l.feed_kg || ""));
+                setEau(l.water_l ? String(l.water_l) : "");
+                const taille = ferme.eggs_per_tray;
+                const intacts = l.eggs_collected;
+                const pleins = Math.floor(intacts / taille);
+                const rest = intacts % taille;
+                setPlateauxSaisis(String(pleins));
+                setIsoles(String(rest));
+                setCasses(String(l.eggs_broken || ""));
+                setNote(l.note ?? "");
+                setFeedId(l.feed_id ?? "");
+            }
+        })();
     }, [bandeId, date, ferme, supabase]);
 
     const oeufsCollectes =

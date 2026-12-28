@@ -7,6 +7,7 @@ import { antiFormule, formatDate, formatMontant } from "@/lib/calculs";
 import MentionInput from "@/components/MentionInput";
 import { envoyerOuFile } from "@/lib/horsligne/db";
 import { avecCache } from "@/lib/horsligne/cache";
+import { miroirLire } from "@/lib/horsligne/miroir";
 import { telechargerCSV } from "@/lib/export";
 import type { Bande, EcritureJournal } from "@/lib/types";
 
@@ -90,7 +91,7 @@ export default function Journal() {
     const charger = useCallback(async () => {
         if (!ferme || !peutVoirArgent) return;
         type CacheJournal = { ecritures: EcritureJournal[]; bs: Bande[] };
-        const d = await avecCache<CacheJournal>(
+        let d = await avecCache<CacheJournal>(
             `journal:${ferme.id}:${debut}:${fin}`,
             async () => {
                 const [{ data }, { data: bs }] = await Promise.all([
@@ -114,6 +115,33 @@ export default function Journal() {
                 };
             }
         );
+        // Repli hors-ligne : miroir local IndexedDB quand rien n'est
+        // encore en cache (première ouverture sans réseau).
+        if (!d) {
+            const [ejM, bsM] = await Promise.all([
+                miroirLire<EcritureJournal>(
+                    "v_journal_balance",
+                    ferme.id
+                ),
+                miroirLire<Bande>("batches", ferme.id),
+            ]);
+            d = {
+                ecritures: ejM
+                    .filter(
+                        (e) =>
+                            e.entry_date >= debut && e.entry_date <= fin
+                    )
+                    .sort(
+                        (a, b) =>
+                            a.entry_date.localeCompare(b.entry_date) ||
+                            String(a.created_at ?? "").localeCompare(
+                                String(b.created_at ?? "")
+                            ) ||
+                            String(a.id).localeCompare(String(b.id)),
+                    ),
+                bs: bsM,
+            };
+        }
         if (!d) return;
         setEcritures(d.ecritures);
         setBandes(d.bs);

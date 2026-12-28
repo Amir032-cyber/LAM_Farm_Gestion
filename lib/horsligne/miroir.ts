@@ -28,6 +28,11 @@ export const TABLES_MIROIR = [
     "shops",
     "shop_items",
     "shop_orders",
+    // Vues calculées côté serveur : recopiées telles quelles pour que
+    // les écrans puisse les relire hors-ligne sans recalculer.
+    "v_journal_balance",
+    "v_feed_stock",
+    "v_batch_effectif",
 ] as const;
 
 export type TableMiroir = (typeof TABLES_MIROIR)[number];
@@ -69,6 +74,30 @@ interface LigneMiroir {
 }
 
 const cle = (table: string, id: unknown) => `${table}:${id}`;
+
+// Clé de secours pour les lignes sans id (vues) : hash stable du contenu.
+function hashLigne(row: Record<string, unknown>): string {
+    const s = JSON.stringify(row);
+    let h = 0;
+    for (let i = 0; i < s.length; i++) {
+        h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
+    }
+    return (h >>> 0).toString(36);
+}
+
+function cleDe(table: string, row: Record<string, unknown>): string | null {
+    const id =
+        row.id ??
+        row.op_id ??
+        row.feed_id ??
+        row.batch_id ??
+        row.entry_id ??
+        row.sale_id;
+    if (id !== undefined && id !== null) return cle(table, id);
+    // Vue sans identifiant : on empreinte le contenu (stable d'une
+    // synchro à l'autre tant que la ligne ne change pas).
+    return cle(table, `h${hashLigne(row)}`);
+}
 
 /** Relit toutes les lignes locales d'une table pour une ferme. */
 export async function miroirLire<T = Record<string, unknown>>(
@@ -117,10 +146,10 @@ export async function synchroniserMirome(farmId: string): Promise<void> {
                     .limit(5000);
                 if (error || !data) continue;
                 for (const row of data as Record<string, unknown>[]) {
-                    const id = row.id ?? row.op_id;
-                    if (id === undefined || id === null) continue;
+                    const id = cleDe(table, row);
+                    if (!id) continue;
                     lignes.push({
-                        cle: cle(table, id),
+                        cle: id,
                         table,
                         farmId,
                         data: row,
