@@ -7,7 +7,7 @@
 //    exception : polices web pour un affichage correct hors-ligne.
 // Les saisies hors-ligne sont gérées par la file IndexedDB (lib/horsligne),
 // pas par ce worker.
-const CACHE = "lam-ferme-v4";
+const CACHE = "lam-ferme-v5";
 const ASSETS = ["/", "/manifest.webmanifest", "/icons/icon-192.png"];
 
 const PAGE_HORS_LIGNE = `<!doctype html><html lang="fr"><head><meta charset="utf-8">
@@ -98,10 +98,11 @@ self.addEventListener("fetch", (e) => {
         return;
     }
 
-    // Pages : réseau d'abord + mise en cache, repli sur la page en cache
-    // puis sur une page hors-ligne aux couleurs de la marque.
-    if (req.mode === "navigate") {
-        e.respondWith(
+    // Pages et autres contenus same-origin : réseau d'abord + mise en
+    // cache, repli sur la page en cache puis sur une page hors-ligne.
+    // Couvre aussi les pré-chargements HTML (fetch() sans navigate)
+    // pour que toutes les pages soient disponibles hors-ligne.
+    e.respondWith(
             fetch(req)
                 .then((res) => mettreEnCache(req, res))
                 .catch(async () => {
@@ -111,5 +112,6 @@ self.addEventListener("fetch", (e) => {
                     return accueil || reponseHorsLigne();
                 })
         );
+        return;
     }
 });

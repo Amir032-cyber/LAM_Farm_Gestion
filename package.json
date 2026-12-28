@@ -11,7 +11,8 @@
     "cf:build": "opennextjs-cloudflare build",
     "cf:preview": "opennextjs-cloudflare preview",
     "cf:deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
-    "deploy:worker": "cd worker && wrangler deploy --config wrangler.toml"
+    "deploy:worker": "cd worker && wrangler deploy --config wrangler.toml",
+    "apk:sync": "node scripts/sync-android-assets.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.1",

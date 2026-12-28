@@ -3,10 +3,13 @@ package ci.avicultpro.app;
 import android.os.Bundle;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 
 public class MainActivity extends BridgeActivity {
 
@@ -37,9 +40,27 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
 
-        // Remplace l'écran « page web non disponible » du WebView par une
-        // page hors-ligne aux couleurs d'AvicultPro avec bouton Réessayer.
         getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(
+                WebView view, WebResourceRequest request
+            ) {
+                // Sert les fichiers statiques embarqués dans l'APK
+                // (JS/CSS/icônes) : chargement instantané et disponible
+                // même sans réseau pour les ressources de base.
+                if (
+                    "GET".equals(request.getMethod()) &&
+                    URL_APP.regionMatches(true, 0, request.getUrl().toString(), 0, URL_APP.length())
+                ) {
+                    String path = request.getUrl().getPath();
+                    if (path != null && estAssetEmbarque(path)) {
+                        WebResourceResponse local = lireAsset(path);
+                        if (local != null) return local;
+                    }
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
             @Override
             public void onReceivedError(
                 WebView view,
@@ -54,5 +75,43 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         });
+    }
+
+    private boolean estAssetEmbarque(String path) {
+        return path.startsWith("/_next/")
+            || path.startsWith("/icons/")
+            || path.equals("/manifest.webmanifest")
+            || path.equals("/favicon.ico")
+            || path.endsWith(".svg");
+    }
+
+    private WebResourceResponse lireAsset(String path) {
+        // Les assets Capacitor sont servis depuis "public/" ; les nôtres
+        // sont dans assets/offline_site/ (copie de .open-next/assets).
+        String dossier = "offline_site";
+        try {
+            InputStream in = getAssets().open(dossier + path);
+            byte[] data = in.readAllBytes();
+            in.close();
+            return new WebResourceResponse(
+                mimeDe(path), "UTF-8", new ByteArrayInputStream(data)
+            );
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String mimeDe(String path) {
+        if (path.endsWith(".js")) return "application/javascript";
+        if (path.endsWith(".css")) return "text/css";
+        if (path.endsWith(".html")) return "text/html";
+        if (path.endsWith(".json") || path.endsWith("Manifest.js"))
+            return "application/json";
+        if (path.endsWith(".svg")) return "image/svg+xml";
+        if (path.endsWith(".png")) return "image/png";
+        if (path.endsWith(".woff2")) return "font/woff2";
+        if (path.endsWith(".ico")) return "image/x-icon";
+        if (path.endsWith(".webmanifest")) return "application/manifest+json";
+        return "application/octet-stream";
     }
 }
