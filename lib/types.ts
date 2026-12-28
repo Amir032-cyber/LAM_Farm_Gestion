@@ -275,6 +275,7 @@ export interface CommandeBoutique {
     payment_method: ModePaiementCommande;
     status: StatutCommande;
     total: number;
+    rating?: number | null;
     created_at: string;
     updated_at: string;
 }

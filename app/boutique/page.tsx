@@ -22,8 +22,14 @@ interface CommandeSuivie {
     id: string;
     status: string;
     total: number;
+    rating: number | null;
     created_at: string;
     items: { name: string; quantity: number }[];
+}
+
+interface AvisBoutique {
+    avg: number;
+    count: number;
 }
 
 const LABELS_PAIEMENT: Record<string, string> = {
@@ -67,6 +73,9 @@ export default function BoutiquePublique() {
         "vedette"
     );
     const [qteSel, setQteSel] = useState(1);
+    const [avis, setAvis] = useState<AvisBoutique | null>(null);
+    const [enStock, setEnStock] = useState(false);
+    const [noteEnCours, setNoteEnCours] = useState<string | null>(null);
 
     // Titre de l'onglet = nom de la boutique (pratique quand le lien est partagé)
     useEffect(() => {
@@ -83,7 +92,17 @@ export default function BoutiquePublique() {
                 .order("created_at");
             const liste = (shops ?? []) as Boutique[];
             setBoutiques(liste);
-            if (liste.length > 0) setShop(liste[0]);
+            // Boutique demandée dans l'URL (?shop=…) ou dernière visitée
+            const params = new URLSearchParams(window.location.search);
+            const demande =
+                params.get("shop") ??
+                localStorage.getItem("boutique_choisie");
+            const choisie =
+                liste.find((b) => b.id === demande) ?? liste[0] ?? null;
+            if (choisie) {
+                setShop(choisie);
+                localStorage.setItem("boutique_choisie", choisie.id);
+            }
             setChargement(false);
         })();
     }, [supabase]);
@@ -93,6 +112,12 @@ export default function BoutiquePublique() {
         setPanier(
             JSON.parse(localStorage.getItem(clePanier(shop.id)) ?? "[]")
         );
+        void supabase
+            .rpc("shop_rating", { p_shop: shop.id })
+            .then(({ data }) => {
+                if (data)
+                    setAvis(data as AvisBoutique);
+            });
         (async () => {
             const { data } = await supabase
                 .from("shop_items")
@@ -148,6 +173,8 @@ export default function BoutiquePublique() {
     const articlesFiltres = useMemo(() => {
         const f = articles.filter((a) => {
             if (categorie && a.category !== categorie) return false;
+            if (enStock && a.stock_qty !== null && a.stock_qty <= 0)
+                return false;
             if (recherche) {
                 const q = recherche.toLowerCase();
                 return (
@@ -171,7 +198,41 @@ export default function BoutiquePublique() {
                     x.name.localeCompare(y.name, "fr")
             );
         return trie;
-    }, [articles, categorie, recherche, tri]);
+    }, [articles, categorie, recherche, tri, enStock]);
+
+    const articlesSimilaires = useMemo(() => {
+        if (!articleSel) return [];
+        return articles
+            .filter(
+                (a) =>
+                    a.id !== articleSel.id &&
+                    a.category &&
+                    a.category === articleSel.category
+            )
+            .slice(0, 4);
+    }, [articles, articleSel]);
+
+    async function noterCommande(c: CommandeSuivie, note: number) {
+        if (!shop || c.rating !== null || noteEnCours === c.id) return;
+        setNoteEnCours(c.id);
+        const { error } = await supabase.rpc("rate_shop_order", {
+            p_order: c.id,
+            p_phone: suiviTel,
+            p_rating: note,
+        });
+        if (!error) {
+            setSuivis((s) =>
+                s?.map((x) => (x.id === c.id ? { ...x, rating: note } : x)) ??
+                s
+            );
+            void supabase
+                .rpc("shop_rating", { p_shop: shop.id })
+                .then(({ data }) => {
+                    if (data) setAvis(data as AvisBoutique);
+                });
+        }
+        setNoteEnCours(null);
+    }
 
     function ouvrirArticle(a: ArticleBoutique) {
         setArticleSel(a);
@@ -366,6 +427,13 @@ export default function BoutiquePublique() {
                                     📍 {shop.address}
                                 </p>
                             )}
+                            {avis && avis.count > 0 && (
+                                <p className="truncate text-xs text-amber-300">
+                                    {"★".repeat(Math.round(avis.avg))}
+                                    {"☆".repeat(5 - Math.round(avis.avg))}{" "}
+                                    {avis.avg.toFixed(1)} ({avis.count} avis)
+                                </p>
+                            )}
                         </div>
                     </div>
                     {shop.description && (
@@ -397,11 +465,17 @@ export default function BoutiquePublique() {
             </header>
 
             {boutiques.length > 1 && (
-                <div className="flex gap-2 overflow-x-auto px-4 pt-3">
-                    {boutiques.map((b) => (
+                <div className="flex items-center gap-2 px-4 pt-3">
+                    <div className="flex flex-1 gap-2 overflow-x-auto">
+                        {boutiques.map((b) => (
                         <button
                             key={b.id}
-                            onClick={() => setShop(b)}
+                            onClick={() => {
+                                setShop(b);
+                                setArticles([]);
+                                setCategorie(null);
+                                localStorage.setItem("boutique_choisie", b.id);
+                            }}
                             className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${
                                 b.id === shop.id
                                     ? "bg-green-800 text-white"
@@ -410,38 +484,68 @@ export default function BoutiquePublique() {
                         >
                             {b.name}
                         </button>
-                    ))}
+                        ))}
+                    </div>
+                    <a
+                        href="/boutiques"
+                        className="shrink-0 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-green-800 ring-1 ring-green-200"
+                    >
+                        Toutes les boutiques
+                    </a>
+                </div>
+            )}
+            {boutiques.length <= 1 && (
+                <div className="px-4 pt-2 text-right">
+                    <a
+                        href="/boutiques"
+                        className="text-[11px] font-semibold text-green-700 underline"
+                    >
+                        🛍️ Toutes les boutiques
+                    </a>
                 </div>
             )}
 
             {/* Filtres catégories */}
-            {categories.length > 1 && (
-                <div className="flex gap-2 overflow-x-auto px-4 pt-3">
-                    <button
-                        onClick={() => setCategorie(null)}
-                        className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${
-                            categorie === null
-                                ? "bg-green-800 text-white"
-                                : "bg-white text-slate-600 ring-1 ring-slate-200"
-                        }`}
-                    >
-                        Tout
-                    </button>
-                    {categories.map((c) => (
-                        <button
-                            key={c}
-                            onClick={() => setCategorie(c)}
-                            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${
-                                categorie === c
-                                    ? "bg-green-800 text-white"
-                                    : "bg-white text-slate-600 ring-1 ring-slate-200"
-                            }`}
-                        >
-                            {c}
-                        </button>
-                    ))}
+            <div className="flex items-center gap-2 px-4 pt-3">
+                <div className="flex flex-1 gap-2 overflow-x-auto">
+                    {categories.length > 1 && (
+                        <>
+                            <button
+                                onClick={() => setCategorie(null)}
+                                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${
+                                    categorie === null
+                                        ? "bg-green-800 text-white"
+                                        : "bg-white text-slate-600 ring-1 ring-slate-200"
+                                }`}
+                            >
+                                Tout
+                            </button>
+                            {categories.map((c) => (
+                                <button
+                                    key={c}
+                                    onClick={() => setCategorie(c)}
+                                    className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${
+                                        categorie === c
+                                            ? "bg-green-800 text-white"
+                                            : "bg-white text-slate-600 ring-1 ring-slate-200"
+                                    }`}
+                                >
+                                    {c}
+                                </button>
+                            ))}
+                        </>
+                    )}
                 </div>
-            )}
+                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200">
+                    <input
+                        type="checkbox"
+                        checked={enStock}
+                        onChange={(e) => setEnStock(e.target.checked)}
+                        className="accent-green-700"
+                    />
+                    En stock
+                </label>
+            </div>
 
             {/* Recherche + tri */}
             <div className="flex gap-2 px-4 pt-3">
@@ -776,6 +880,32 @@ export default function BoutiquePublique() {
                                         )
                                         .join(" · ")}
                                 </p>
+                                {c.status === "livree" &&
+                                    (c.rating !== null ? (
+                                        <p className="mt-1 text-xs text-amber-600">
+                                            {"★".repeat(c.rating)}
+                                            {"☆".repeat(5 - c.rating)} — merci
+                                            pour votre avis !
+                                        </p>
+                                    ) : (
+                                        <div className="mt-1.5 flex items-center gap-1 text-xs text-slate-500">
+                                            Noter :
+                                            {[1, 2, 3, 4, 5].map((n) => (
+                                                <button
+                                                    key={n}
+                                                    disabled={
+                                                        noteEnCours === c.id
+                                                    }
+                                                    onClick={() =>
+                                                        void noterCommande(c, n)
+                                                    }
+                                                    className="text-base text-slate-300 transition hover:text-amber-400"
+                                                >
+                                                    ★
+                                                </button>
+                                            ))}
+                                        </div>
+                                    ))}
                             </div>
                         ))}
                     </div>
@@ -913,6 +1043,49 @@ export default function BoutiquePublique() {
                                 >
                                     💬 Contacter le vendeur sur WhatsApp
                                 </a>
+                            )}
+                            {/* Produits similaires */}
+                            {articlesSimilaires.length > 0 && (
+                                <div>
+                                    <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">
+                                        Produits similaires
+                                    </p>
+                                    <div className="flex gap-2 overflow-x-auto pb-1">
+                                        {articlesSimilaires.map((s) => (
+                                            <button
+                                                key={s.id}
+                                                onClick={() => {
+                                                    setArticleSel(s);
+                                                    setQteSel(1);
+                                                }}
+                                                className="flex w-28 shrink-0 flex-col overflow-hidden rounded-xl bg-slate-50 text-left ring-1 ring-slate-200"
+                                            >
+                                                <div className="h-16 bg-green-50">
+                                                    {urlShopMedia(s.image_path) ? (
+                                                        // eslint-disable-next-line @next/next/no-img-element
+                                                        <img
+                                                            src={urlShopMedia(s.image_path)!}
+                                                            alt={s.name}
+                                                            className="h-full w-full object-cover"
+                                                        />
+                                                    ) : (
+                                                        <div className="flex h-full items-center justify-center text-xl">
+                                                            🥚
+                                                        </div>
+                                                    )}
+                                                </div>
+                                                <div className="p-1.5">
+                                                    <p className="truncate text-[11px] font-semibold">
+                                                        {s.name}
+                                                    </p>
+                                                    <p className="text-[11px] font-bold text-green-800">
+                                                        {formatPrix(s.price)}
+                                                    </p>
+                                                </div>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
                             )}
                             <p className="text-center text-[11px] text-slate-400">
                                 Vendeur : {shop.name}

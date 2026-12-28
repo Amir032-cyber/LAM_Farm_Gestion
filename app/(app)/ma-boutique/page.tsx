@@ -166,17 +166,49 @@ export default function BoutiqueAdmin() {
         }
     }
 
+    /** Compresse une image à ≤ 1600 px en JPEG (évite les photos de 10 Mo+). */
+    async function compresserImage(f: File): Promise<Blob> {
+        try {
+            const bitmap = await createImageBitmap(f);
+            const echelle = Math.min(
+                1,
+                1600 / Math.max(bitmap.width, bitmap.height)
+            );
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(bitmap.width * echelle);
+            canvas.height = Math.round(bitmap.height * echelle);
+            const ctx = canvas.getContext("2d");
+            if (!ctx) return f;
+            ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            bitmap.close();
+            const blob = await new Promise<Blob | null>((res) =>
+                canvas.toBlob(res, "image/jpeg", 0.85)
+            );
+            return blob ?? f;
+        } catch {
+            return f; // format non lisible (HEIC…) → fichier original
+        }
+    }
+
     async function envoyerImage(
         fichier: File,
         dossier: string
     ): Promise<string | null> {
         if (!ferme) return null;
-        const ext = fichier.name.split(".").pop()?.toLowerCase() ?? "jpg";
+        const blob = await compresserImage(fichier);
+        const ext = blob === fichier ? (fichier.name.split(".").pop()?.toLowerCase() ?? "jpg") : "jpg";
         const path = `${ferme.id}/${dossier}/${Date.now()}.${ext}`;
         const { error } = await supabase.storage
             .from("shop-media")
-            .upload(path, fichier, { contentType: fichier.type, upsert: true });
-        return error ? null : path;
+            .upload(path, blob, {
+                contentType: blob.type || "image/jpeg",
+                upsert: true,
+            });
+        if (error) {
+            setErreur(`Envoi de la photo impossible : ${error.message}`);
+            return null;
+        }
+        return path;
     }
 
     // ---------- Articles ----------
@@ -317,8 +349,8 @@ export default function BoutiqueAdmin() {
     // ---------- Partage ----------
     const [lienCopie, setLienCopie] = useState(false);
     const lienBoutique =
-        typeof window !== "undefined"
-            ? `${window.location.origin}/boutique`
+        typeof window !== "undefined" && shop
+            ? `${window.location.origin}/boutique?shop=${shop.id}`
             : "/boutique";
 
     async function copierLien() {
@@ -408,6 +440,14 @@ export default function BoutiqueAdmin() {
                             Partager WhatsApp
                         </button>
                     </div>
+                    <a
+                        href="/boutiques"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-2 block text-center text-[11px] text-green-100 underline"
+                    >
+                        Votre boutique dans l'annuaire public →
+                    </a>
                     <div className="mt-3 grid grid-cols-3 gap-2 text-center">
                         <div className="rounded-xl bg-white/10 py-2">
                             <p className="text-lg font-bold">
@@ -760,6 +800,12 @@ export default function BoutiqueAdmin() {
                                         <p className="text-[10px] text-slate-400">
                                             {LABEL_PAIEMENT[c.payment_method]}
                                         </p>
+                                        {c.rating ? (
+                                            <p className="mt-0.5 text-xs text-amber-600">
+                                                {"★".repeat(c.rating)}
+                                                {"☆".repeat(5 - c.rating)}
+                                            </p>
+                                        ) : null}
                                     </div>
                                 </div>
                                 <ul className="mt-2 space-y-0.5 text-sm">
