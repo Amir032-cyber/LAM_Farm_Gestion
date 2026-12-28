@@ -114,6 +114,7 @@ export interface LogJournalier {
     water_l: number | null;
     eggs_collected: number;
     eggs_broken: number;
+    laying_rate?: number | null;
     note: string | null;
     observation_ia: string | null;
     created_by: string;
@@ -214,4 +215,75 @@ export interface Soin {
     cost: number;
     performed_by: string | null;
     notes: string | null;
+}
+
+// ===== Boutique en ligne =====
+export type StatutBoutique = "active" | "ferme";
+export type StatutCommande =
+    | "nouvelle"
+    | "confirmee"
+    | "preparee"
+    | "livree"
+    | "annulee";
+export type ModePaiementCommande =
+    | "especes"
+    | "mobile_money"
+    | "livraison"
+    | "virement";
+
+export interface Boutique {
+    id: string;
+    farm_id: string;
+    name: string;
+    description: string | null;
+    phone: string | null;
+    whatsapp: string | null;
+    address: string | null;
+    logo_path: string | null;
+    banner_path: string | null;
+    currency: string;
+    status: StatutBoutique;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface ArticleBoutique {
+    id: string;
+    shop_id: string;
+    farm_id: string;
+    name: string;
+    description: string | null;
+    price: number;
+    unit_label: string;
+    category: string | null;
+    image_path: string | null;
+    stock_qty: number | null;
+    active: boolean;
+    sort_order: number;
+    created_at: string;
+}
+
+export interface CommandeBoutique {
+    id: string;
+    farm_id: string;
+    shop_id: string;
+    customer_name: string;
+    phone: string;
+    address: string | null;
+    note: string | null;
+    payment_method: ModePaiementCommande;
+    status: StatutCommande;
+    total: number;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface LigneCommande {
+    id: string;
+    order_id: string;
+    item_id: string | null;
+    name: string;
+    quantity: number;
+    unit_price: number;
+    line_total: number;
 }

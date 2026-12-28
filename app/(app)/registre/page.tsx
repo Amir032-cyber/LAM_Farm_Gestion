@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { aujourdHuiISO } from "@/lib/calculs";
@@ -68,6 +68,10 @@ export default function Registre() {
     const [msg, setMsg] = useState<string | null>(null);
     const [erreur, setErreur] = useState<string | null>(null);
     const [envoi, setEnvoi] = useState(false);
+    const [aUneFiche, setAUneFiche] = useState(false);
+    const [saveEtat, setSaveEtat] = useState<"repos" | "brouillon" | "ok">("repos");
+    const opIdRef = useRef("");
+    const timerSave = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const chargerBandes = useCallback(async () => {
         if (!ferme) return;
@@ -125,6 +129,8 @@ export default function Registre() {
             .then(({ data }) => {
                 const l = data as LogJournalier | null;
                 setExistant(l);
+                setAUneFiche(!!l);
+                opIdRef.current = l?.id ?? crypto.randomUUID();
                 if (l) {
                     setMortsMatin(l.dead_morning);
                     setMortsSoir(l.dead_evening);
@@ -148,11 +154,19 @@ export default function Registre() {
         (Number(isoles) || 0);
     const bandeChoisie = bandesActives.find((b) => b.id === bandeId);
     const effectifPresent = effectifs.get(bandeId) ?? bandeChoisie?.initial_count ?? 0;
+    const tauxPonteLive =
+        bandeChoisie?.kind === "pondeuses" &&
+        effectifPresent > 0 &&
+        oeufsCollectes > 0
+            ? Math.round((oeufsCollectes / effectifPresent) * 100)
+            : null;
 
-    async function enregistrer() {
+    async function sauvegarder(silencieux = false) {
         if (!ferme || !bandeChoisie) return;
-        setErreur(null);
-        setMsg(null);
+        if (!silencieux) {
+            setErreur(null);
+            setMsg(null);
+        }
 
         if (date > aujourdHuiISO()) {
             setErreur("La date ne peut pas être dans le futur.");
@@ -172,6 +186,7 @@ export default function Registre() {
             return;
         }
         if (
+            !silencieux &&
             oeufsCollectes > effectifPresent - nbMorts &&
             !window.confirm("Plus d'œufs que de poules. Confirmez le nombre ?")
         ) {
@@ -191,8 +206,9 @@ export default function Registre() {
             note: note || null,
         };
 
-        const opId = existant?.id ?? crypto.randomUUID();
-        setEnvoi(true);
+        if (!opIdRef.current) opIdRef.current = crypto.randomUUID();
+        const opId = opIdRef.current;
+        if (!silencieux) setEnvoi(true);
         try {
             if (!navigator.onLine) {
                 const {
@@ -227,7 +243,11 @@ export default function Registre() {
                 p_note: payload.note,
             });
             if (error) throw error;
-            setMsg(existant ? "Fiche mise à jour." : "Fiche enregistrée.");
+            setAUneFiche(true);
+            setSaveEtat("ok");
+            if (!silencieux) {
+                setMsg(existant ? "Fiche mise à jour." : "Fiche enregistrée.");
+            }
         } catch (err) {
             const {
                 data: { user },
@@ -242,10 +262,13 @@ export default function Registre() {
                     createdAt: Date.now(),
                     attempts: 0,
                 });
-                setMsg(
-                    "Réseau indisponible : saisie gardée, sera envoyée au retour."
-                );
-            } else {
+                setSaveEtat("brouillon");
+                if (!silencieux) {
+                    setMsg(
+                        "Réseau indisponible : saisie gardée, sera envoyée au retour."
+                    );
+                }
+            } else if (!silencieux) {
                 setErreur(
                     err instanceof Error
                         ? err.message
@@ -253,9 +276,51 @@ export default function Registre() {
                 );
             }
         } finally {
-            setEnvoi(false);
+            if (!silencieux) setEnvoi(false);
         }
     }
+
+    // ---------- Enregistrement automatique (brouillon) ----------
+    const champsRemplis = !!(
+        mortsMatin ||
+        mortsSoir ||
+        alimentKg !== "" ||
+        eau !== "" ||
+        plateauxSaisis !== "" ||
+        isoles !== "" ||
+        casses !== "" ||
+        note ||
+        feedId
+    );
+
+    useEffect(() => {
+        if (!bandeId || !champsRemplis) {
+            setSaveEtat("repos");
+            return;
+        }
+        setSaveEtat("brouillon");
+        if (timerSave.current) clearTimeout(timerSave.current);
+        timerSave.current = setTimeout(() => {
+            void sauvegarder(true);
+        }, 1500);
+        return () => {
+            if (timerSave.current) clearTimeout(timerSave.current);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [
+        bandeId,
+        date,
+        champsRemplis,
+        mortsMatin,
+        mortsSoir,
+        alimentKg,
+        eau,
+        plateauxSaisis,
+        isoles,
+        casses,
+        note,
+        feedId,
+    ]);
 
     if (!ferme) return null;
 
@@ -306,7 +371,7 @@ export default function Registre() {
                         />
                     </label>
 
-                    {existant && (
+                    {aUneFiche && (
                         <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
                             Une fiche existe déjà ce jour : votre saisie la
                             complète.
@@ -427,6 +492,8 @@ export default function Registre() {
                                 />
                                 <span className="text-xs text-slate-500">
                                     {oeufsCollectes} œufs collectés
+                                    {tauxPonteLive !== null &&
+                                        ` · taux de ponte ≈ ${tauxPonteLive} %`}
                                 </span>
                             </label>
 
@@ -455,14 +522,25 @@ export default function Registre() {
                                 </p>
                             )}
 
+                            {saveEtat === "ok" && (
+                                <p className="text-center text-xs font-medium text-green-700">
+                                    ✓ Fiche enregistrée automatiquement
+                                </p>
+                            )}
+                            {saveEtat === "brouillon" && (
+                                <p className="text-center text-xs text-slate-400">
+                                    Brouillon — enregistrement automatique…
+                                </p>
+                            )}
+
                             <button
-                                onClick={enregistrer}
+                                onClick={() => sauvegarder()}
                                 disabled={envoi}
                                 className="btn-primaire w-full"
                             >
                                 {envoi
                                     ? "Enregistrement…"
-                                    : existant
+                                    : aUneFiche
                                       ? "Mettre à jour la fiche"
                                       : "Enregistrer"}
                             </button>
@@ -507,6 +585,8 @@ export default function Registre() {
                                     <span className="text-slate-500">
                                         {nbMorts} morts · {f.eggs_collected || 0}{" "}
                                         œufs
+                                        {f.laying_rate != null &&
+                                            ` · ${f.laying_rate} %`}
                                     </span>
                                 </button>
                             );

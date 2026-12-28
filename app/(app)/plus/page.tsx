@@ -14,6 +14,7 @@ import {
     Settings,
     ShoppingBasket,
     Smartphone,
+    Store,
     Users,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -39,6 +40,7 @@ const SECTIONS: {
     {
         titre: "Gestion",
         liens: [
+            { href: "/ma-boutique", label: "Boutique en ligne", icon: Store },
             { href: "/ventes", label: "Ventes et créances", icon: ShoppingBasket },
         ],
     },
