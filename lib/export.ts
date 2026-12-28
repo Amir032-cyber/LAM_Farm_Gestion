@@ -6,9 +6,9 @@
 export function telechargerCSV(
     nomFichier: string,
     entetes: string[],
-    lignes: (string | number | null | undefined)[][]
+    lignes: unknown[][]
 ) {
-    const echapper = (v: string | number | null | undefined) => {
+    const echapper = (v: unknown) => {
         const s = v === null || v === undefined ? "" : String(v);
         return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };

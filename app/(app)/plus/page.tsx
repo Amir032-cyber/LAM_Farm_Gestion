@@ -12,6 +12,7 @@ import {
     MessageCircle,
     Monitor,
     Settings,
+    FileSpreadsheet,
     ShoppingBasket,
     Smartphone,
     Store,
@@ -41,6 +42,7 @@ const SECTIONS: {
         titre: "Gestion",
         liens: [
             { href: "/ma-boutique", label: "Boutique en ligne", icon: Store },
+            { href: "/donnees", label: "Données Excel / Access", icon: FileSpreadsheet },
             { href: "/ventes", label: "Ventes et créances", icon: ShoppingBasket },
         ],
     },
