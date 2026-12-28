@@ -6,6 +6,7 @@ import { useFerme } from "@/lib/ferme";
 import { formatKg, formatMontant, aujourdHuiISO } from "@/lib/calculs";
 import { envoyerOuFile, enqueue } from "@/lib/horsligne/db";
 import { avecCache } from "@/lib/horsligne/cache";
+import { miroirLire } from "@/lib/horsligne/miroir";
 import type { Aliment, Outil, StockVue, Fournisseur } from "@/lib/types";
 
 const ETATS_OUTIL: Record<string, string> = {
@@ -66,7 +67,7 @@ export default function Stock() {
             ts: Outil[];
             fsu: Fournisseur[];
         };
-        const d = await avecCache<CacheStock>(`stock:${ferme.id}`, async () => {
+        let d = await avecCache<CacheStock>(`stock:${ferme.id}`, async () => {
             const [{ data: st }, { data: fs }, { data: ts }, { data: fsu }] =
                 await Promise.all([
                     supabase
@@ -91,6 +92,25 @@ export default function Stock() {
                 fsu: (fsu as Fournisseur[]) ?? [],
             };
         });
+        // Repli hors-ligne : miroir local IndexedDB.
+        if (!d) {
+            const [stM, fsM, tsM, fsuM] = await Promise.all([
+                miroirLire<StockVue>("v_feed_stock", ferme.id),
+                miroirLire<Aliment>("feeds", ferme.id),
+                miroirLire<Outil>("tools_equipment", ferme.id),
+                miroirLire<Fournisseur>("suppliers", ferme.id),
+            ]);
+            d = {
+                st: stM,
+                fs: fsM,
+                ts: tsM.sort((a, b) =>
+                    String(b.purchase_date).localeCompare(
+                        String(a.purchase_date)
+                    )
+                ),
+                fsu: fsuM,
+            };
+        }
         if (!d) return;
         setStocks(d.st);
         setAliments(d.fs);

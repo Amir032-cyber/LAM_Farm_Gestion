@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatDate, formatMontant } from "@/lib/calculs";
+import { miroirLire } from "@/lib/horsligne/miroir";
 import type { EcritureJournal, LogJournalier } from "@/lib/types";
 
 export default function Bilans() {
@@ -30,6 +31,50 @@ export default function Bilans() {
     const charger = useCallback(async () => {
         if (!ferme) return;
         setChargement(true);
+        // Hors-ligne : tout vient du miroir local IndexedDB.
+        if (!navigator.onLine) {
+            const [jM, lM, efM] = await Promise.all([
+                peutVoirArgent
+                    ? miroirLire<EcritureJournal>(
+                          "accounting_journal",
+                          ferme.id
+                      )
+                    : Promise.resolve([]),
+                miroirLire<LogJournalier>("daily_logs", ferme.id),
+                miroirLire<{
+                    effectif_present: number;
+                    kind: string;
+                    status?: string;
+                }>("v_batch_effectif", ferme.id),
+            ]);
+            setJournal(
+                jM
+                    .filter(
+                        (e) => e.entry_date >= debut && e.entry_date <= fin
+                    )
+                    .sort((a, b) =>
+                        a.entry_date.localeCompare(b.entry_date)
+                    )
+            );
+            setLogs(
+                lM.filter(
+                    (l) => l.log_date >= debut && l.log_date <= fin
+                )
+            );
+            const effs = efM.filter(
+                (e) => !e.status || e.status === "active"
+            );
+            setEffPondeuses(
+                effs
+                    .filter((e) => e.kind === "pondeuses")
+                    .reduce((s, e) => s + Number(e.effectif_present), 0)
+            );
+            setEffTotal(
+                effs.reduce((s, e) => s + Number(e.effectif_present), 0)
+            );
+            setChargement(false);
+            return;
+        }
         const [{ data: j }, { data: l }, { data: ef }] = await Promise.all([
             peutVoirArgent
                 ? supabase

@@ -8,6 +8,7 @@ import { formatDate } from "@/lib/calculs";
 import { urlAvatar } from "@/lib/avatar";
 import SignaturePad from "@/components/SignaturePad";
 import { envoyerOuFile } from "@/lib/horsligne/db";
+import { miroirLire } from "@/lib/horsligne/miroir";
 import type { Membre, ProduitVente, RoleMembre } from "@/lib/types";
 
 const ROLES: { value: RoleMembre; label: string }[] = [
@@ -53,6 +54,19 @@ export default function Parametres() {
 
     const chargerProduits = useCallback(async () => {
         if (!ferme) return;
+        if (!navigator.onLine) {
+            // Hors-ligne : produits depuis le miroir local.
+            const rows = await miroirLire<ProduitVente>(
+                "products",
+                ferme.id
+            );
+            setProduits(
+                rows.sort(
+                    (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)
+                )
+            );
+            return;
+        }
         const { data } = await supabase
             .from("products")
             .select("*")

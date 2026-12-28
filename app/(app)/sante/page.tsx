@@ -7,6 +7,7 @@ import { formatDate, aujourdHuiISO } from "@/lib/calculs";
 import MentionInput from "@/components/MentionInput";
 import { envoyerOuFile } from "@/lib/horsligne/db";
 import { avecCache } from "@/lib/horsligne/cache";
+import { miroirLire } from "@/lib/horsligne/miroir";
 import type { Bande, Soin } from "@/lib/types";
 
 const TYPES = [
@@ -47,7 +48,7 @@ export default function Sante() {
     const charger = useCallback(async () => {
         if (!ferme) return;
         type CacheSante = { hs: Soin[]; bs: Bande[] };
-        const d = await avecCache<CacheSante>(`sante:${ferme.id}`, async () => {
+        let d = await avecCache<CacheSante>(`sante:${ferme.id}`, async () => {
             const [{ data: hs }, { data: bs }] = await Promise.all([
                 supabase
                     .from("health_logs")
@@ -66,6 +67,21 @@ export default function Sante() {
                 bs: (bs as Bande[]) ?? [],
             };
         });
+        // Repli hors-ligne : miroir local IndexedDB.
+        if (!d) {
+            const [hsM, bsM] = await Promise.all([
+                miroirLire<Soin>("health_logs", ferme.id),
+                miroirLire<Bande>("batches", ferme.id),
+            ]);
+            d = {
+                hs: hsM
+                    .sort((a, b) =>
+                        String(b.done_at).localeCompare(String(a.done_at))
+                    )
+                    .slice(0, 100),
+                bs: bsM.filter((b) => b.status === "active"),
+            };
+        }
         if (!d) return;
         setSoins(d.hs);
         setBandes(d.bs);

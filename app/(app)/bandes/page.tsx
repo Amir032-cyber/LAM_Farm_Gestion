@@ -6,6 +6,7 @@ import { useFerme } from "@/lib/ferme";
 import { ageEnSemaines, formatDate, formatMontant, aujourdHuiISO } from "@/lib/calculs";
 import { envoyerOuFile } from "@/lib/horsligne/db";
 import { avecCache } from "@/lib/horsligne/cache";
+import { miroirLire } from "@/lib/horsligne/miroir";
 import type { Bande } from "@/lib/types";
 
 const vide = {
@@ -35,7 +36,7 @@ export default function Bandes() {
 
     const charger = useCallback(async () => {
         if (!ferme) return;
-        const d = await avecCache<Bande[]>(`bandes:${ferme.id}`, async () => {
+        let d = await avecCache<Bande[]>(`bandes:${ferme.id}`, async () => {
             const { data } = await supabase
                 .from("batches")
                 .select("*")
@@ -43,6 +44,12 @@ export default function Bandes() {
                 .order("arrival_date", { ascending: false });
             return (data as Bande[]) ?? [];
         });
+        // Repli hors-ligne : miroir local IndexedDB.
+        if (!d) {
+            d = (await miroirLire<Bande>("batches", ferme.id)).sort((a, b) =>
+                String(b.arrival_date).localeCompare(String(a.arrival_date))
+            );
+        }
         if (d) setBandes(d);
     }, [ferme, supabase]);
 
