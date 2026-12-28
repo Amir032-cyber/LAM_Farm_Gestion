@@ -26,6 +26,7 @@ import {
     plateaux,
 } from "@/lib/calculs";
 import type { Bande, LogJournalier, StockVue } from "@/lib/types";
+import { avecCache } from "@/lib/horsligne/cache";
 
 const ACTIONS = [
     { href: "/registre", label: "Registre", icon: BookOpen, teinte: "from-green-700 to-green-900" },
@@ -135,17 +136,34 @@ export default function TableauDeBord() {
         ilYA30.setDate(ilYA30.getDate() - 30);
         const ilYA30Iso = ilYA30.toISOString().slice(0, 10);
 
-        const [
-            { data: bs },
-            { data: logs },
-            { data: jb },
-            { data: st },
-            { data: jmois },
-            { data: ventes },
-            { data: paiements },
-            { data: eff },
-            { data: logs30 },
-        ] = await Promise.all([
+        type Brut = {
+            bs: Bande[] | null;
+            logs: LogJournalier[] | null;
+            jb: { balance: number }[] | null;
+            st: StockVue[] | null;
+            jmois: { direction: string; amount: number }[] | null;
+            ventes: { id: string; total: number }[] | null;
+            paiements: { sale_id: string; amount: number }[] | null;
+            eff: { effectif_present: number; kind: string }[] | null;
+            logs30: {
+                log_date: string;
+                eggs_collected: number;
+                dead_morning: number;
+                dead_evening: number;
+            }[] | null;
+        };
+        const brut = await avecCache<Brut>(`tableau:${ferme.id}`, async () => {
+            const [
+                { data: bs },
+                { data: logs },
+                { data: jb },
+                { data: st },
+                { data: jmois },
+                { data: ventes },
+                { data: paiements },
+                { data: eff },
+                { data: logs30 },
+            ] = await Promise.all([
             supabase
                 .from("batches")
                 .select("*")
@@ -193,9 +211,16 @@ export default function TableauDeBord() {
                 .eq("farm_id", ferme.id)
                 .gte("log_date", ilYA30Iso)
                 .order("log_date"),
-        ]);
+            ]);
+            return { bs, logs, jb, st, jmois, ventes, paiements, eff, logs30 };
+        });
+        if (!brut) {
+            setChargement(false);
+            return;
+        }
+        const { bs, logs, jb, st, jmois, ventes, paiements, eff, logs30 } = brut;
 
-        setBandes(bs ?? []);
+        setBandes((bs ?? []) as Bande[]);
         setAujourdhui((logs ?? []) as LogJournalier[]);
         const dernier = (jb as { balance: number }[] | null)?.[0];
         setCaisse(dernier ? dernier.balance : (ferme.opening_balance ?? 0));

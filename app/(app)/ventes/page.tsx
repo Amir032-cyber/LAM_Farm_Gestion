@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatDate, formatMontant, aujourdHuiISO } from "@/lib/calculs";
+import { envoyerOuFile } from "@/lib/horsligne/db";
+import { avecCache } from "@/lib/horsligne/cache";
+import { telechargerCSV } from "@/lib/export";
 import type { Bande, ProduitVente, Vente } from "@/lib/types";
 
 /** Produits proposés à la première utilisation — le propriétaire les ajuste ensuite. */
@@ -72,50 +75,62 @@ export default function Ventes() {
 
     const charger = useCallback(async () => {
         if (!ferme) return;
-        const [
-            { data: vs },
-            { data: bs },
-            { data: cs },
-            { data: ps },
-            { data: pr },
-        ] =
-            await Promise.all([
-                supabase
-                    .from("sales")
-                    .select("*")
-                    .eq("farm_id", ferme.id)
-                    .is("cancelled_at", null)
-                    .order("sale_date", { ascending: false })
-                    .limit(100),
-                supabase
-                    .from("batches")
-                    .select("id, code")
-                    .eq("farm_id", ferme.id),
-                supabase
-                    .from("customers")
-                    .select("id, name")
-                    .eq("farm_id", ferme.id),
-                supabase
-                    .from("payments")
-                    .select("sale_id, amount, payment_method")
-                    .eq("farm_id", ferme.id),
-                supabase
-                    .from("products")
-                    .select("*")
-                    .eq("farm_id", ferme.id)
-                    .eq("active", true)
-                    .order("sort_order"),
-            ]);
-        setVentes((vs as Vente[]) ?? []);
-        setBandes((bs as Bande[]) ?? []);
-        setClients((cs as { id: string; name: string }[]) ?? []);
+        type CacheVentes = {
+            vs: Vente[];
+            bs: Bande[];
+            cs: { id: string; name: string }[];
+            ps: {
+                sale_id: string;
+                amount: number;
+                payment_method: string;
+            }[];
+            pr: ProduitVente[];
+        };
+        const d = await avecCache<CacheVentes>(`ventes:${ferme.id}`, async () => {
+            const [{ data: vs }, { data: bs }, { data: cs }, { data: ps }, { data: pr }] =
+                await Promise.all([
+                    supabase
+                        .from("sales")
+                        .select("*")
+                        .eq("farm_id", ferme.id)
+                        .is("cancelled_at", null)
+                        .order("sale_date", { ascending: false })
+                        .limit(100),
+                    supabase
+                        .from("batches")
+                        .select("id, code")
+                        .eq("farm_id", ferme.id),
+                    supabase
+                        .from("customers")
+                        .select("id, name")
+                        .eq("farm_id", ferme.id),
+                    supabase
+                        .from("payments")
+                        .select("sale_id, amount, payment_method")
+                        .eq("farm_id", ferme.id),
+                    supabase
+                        .from("products")
+                        .select("*")
+                        .eq("farm_id", ferme.id)
+                        .eq("active", true)
+                        .order("sort_order"),
+                ]);
+            return {
+                vs: (vs as Vente[]) ?? [],
+                bs: (bs as Bande[]) ?? [],
+                cs: (cs as { id: string; name: string }[]) ?? [],
+                ps: (ps as CacheVentes["ps"]) ?? [],
+                pr: (pr as ProduitVente[]) ?? [],
+            };
+        });
+        if (!d) return;
+        const { vs, bs, cs, ps, pr } = d;
+        setVentes(vs);
+        setBandes(bs);
+        setClients(cs);
         const m = new Map<string, number>();
         const meth = new Map<string, string>();
-        for (const p of (ps as {
-            sale_id: string;
-            amount: number;
-            payment_method: string;
-        }[]) ?? []) {
+        for (const p of ps) {
             m.set(p.sale_id, (m.get(p.sale_id) ?? 0) + Number(p.amount));
             meth.set(p.sale_id, p.payment_method);
         }
@@ -123,8 +138,9 @@ export default function Ventes() {
         setMethodes(meth);
 
         // Première utilisation : proposer les produits standards
-        let listeProduits = (pr as ProduitVente[]) ?? [];
-        if (listeProduits.length === 0 && peutEcrire) {
+        // (en ligne uniquement — nécessite une écriture).
+        let listeProduits = pr;
+        if (listeProduits.length === 0 && peutEcrire && navigator.onLine) {
             await supabase.from("products").insert(
                 PRODUITS_DEFAUT.map((p) => ({ ...p, farm_id: ferme.id }))
             );
@@ -135,8 +151,10 @@ export default function Ventes() {
                 .eq("active", true)
                 .order("sort_order");
             listeProduits = (pr2 as ProduitVente[]) ?? [];
+            setProduits(listeProduits);
+        } else {
+            setProduits(listeProduits);
         }
-        setProduits(listeProduits);
         if (
             listeProduits.length > 0 &&
             !listeProduits.some((p) => p.slug === form.product)
@@ -175,47 +193,76 @@ export default function Ventes() {
             return;
         }
 
-        let customerId = form.customer_id || null;
-        if (!customerId && form.customer_name.trim()) {
-            const nom = form.customer_name.trim();
-            const { data: exist } = await supabase
-                .from("customers")
-                .select("id")
-                .eq("farm_id", ferme.id)
-                .eq("name", nom)
-                .maybeSingle();
-            if (exist) {
-                customerId = exist.id;
-            } else {
-                const { data: cree } = await supabase
-                    .from("customers")
-                    .insert({ farm_id: ferme.id, name: nom })
-                    .select("id")
-                    .single();
-                customerId = cree?.id ?? null;
-            }
-        }
-
+        const opId = crypto.randomUUID();
         setEnvoi(true);
         try {
-            const opId = crypto.randomUUID();
-            const { error } = await supabase.rpc("record_sale", {
-                p_op: opId,
-                p_farm: ferme.id,
-                p_customer: customerId,
-                p_batch: form.batch_id || null,
-                p_date: form.date,
-                p_product: form.product,
-                p_qty: qte,
-                p_price: prix,
-                p_paid: paye,
-                p_due: null,
-                p_method: form.payment_method,
-            });
-            if (error) throw error;
+            const {
+                data: { user },
+            } = await supabase.auth.getUser();
+            if (!user) throw new Error("Session expirée, reconnectez-vous.");
 
-            // Photo de preuve (ticket, reçu, capture mobile money…)
-            if (preuve) {
+            // Résolution du client : seulement en ligne (sinon le nom est
+            // conservé dans la file et le client sera créé à l'envoi).
+            let customerId = form.customer_id || null;
+            let customerName: string | null = null;
+            if (!customerId && form.customer_name.trim()) {
+                customerName = form.customer_name.trim();
+                if (navigator.onLine) {
+                    const { data: exist } = await supabase
+                        .from("customers")
+                        .select("id")
+                        .eq("farm_id", ferme.id)
+                        .eq("name", customerName)
+                        .maybeSingle();
+                    if (exist) {
+                        customerId = exist.id;
+                    } else {
+                        const { data: cree } = await supabase
+                            .from("customers")
+                            .insert({ farm_id: ferme.id, name: customerName })
+                            .select("id")
+                            .single();
+                        customerId = cree?.id ?? null;
+                    }
+                }
+            }
+
+            const r = await envoyerOuFile({
+                userId: user.id,
+                farmId: ferme.id,
+                type: "sale",
+                opId,
+                payload: {
+                    customer_id: customerId,
+                    customer_name: customerName,
+                    batch_id: form.batch_id || null,
+                    date: form.date,
+                    product: form.product,
+                    quantity: qte,
+                    unit_price: prix,
+                    amount_paid: paye,
+                    payment_method: form.payment_method,
+                },
+                enLigne: () =>
+                    supabase.rpc("record_sale", {
+                        p_op: opId,
+                        p_farm: ferme.id,
+                        p_customer: customerId,
+                        p_batch: form.batch_id || null,
+                        p_date: form.date,
+                        p_product: form.product,
+                        p_qty: qte,
+                        p_price: prix,
+                        p_paid: paye,
+                        p_due: null,
+                        p_method: form.payment_method,
+                    }),
+            });
+            if (r.statut === "erreur") throw new Error(r.erreur);
+
+            // Photo de preuve : seulement si la vente est déjà en ligne
+            // (le stockage exige le réseau).
+            if (r.statut === "envoye" && preuve) {
                 const ext =
                     preuve.name.split(".").pop()?.toLowerCase() || "jpg";
                 const chemin = `${ferme.id}/ventes/${opId}.${ext}`;
@@ -233,9 +280,11 @@ export default function Ventes() {
 
             const reste = total - paye;
             setMsg(
-                reste > 0
-                    ? `Vente enregistrée. Créance : ${formatMontant(reste)} F.`
-                    : "Vente encaissée."
+                r.statut === "file"
+                    ? "Hors ligne : vente gardée, sera envoyée automatiquement."
+                    : reste > 0
+                      ? `Vente enregistrée. Créance : ${formatMontant(reste)} F.`
+                      : "Vente encaissée."
             );
             setForm((f) => ({
                 ...f,
@@ -245,7 +294,7 @@ export default function Ventes() {
                 customer_name: "",
             }));
             setPreuve(null);
-            void charger();
+            if (r.statut === "envoye") void charger();
         } catch (err) {
             setErreur(err instanceof Error ? err.message : "Vente impossible.");
         } finally {
@@ -360,6 +409,54 @@ ${signatureUrl ? `<div class="signature"><img src="${signatureUrl}" alt="Signatu
         <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between">
                 <h1 className="text-xl font-bold">Ventes et créances</h1>
+                <button
+                    type="button"
+                    onClick={() =>
+                        telechargerCSV(
+                            `ventes-${aujourdHuiISO()}`,
+                            [
+                                "Date",
+                                "Client",
+                                "Produit",
+                                "Quantité",
+                                "Prix unitaire",
+                                "Total",
+                                "Encaissé",
+                                "Reste dû",
+                                "Paiement",
+                                "Bande",
+                            ],
+                            ventes.map((v) => [
+                                v.sale_date,
+                                v.customer_id
+                                    ? (clients.find(
+                                          (c) => c.id === v.customer_id
+                                      )?.name ?? "")
+                                    : "Comptoir",
+                                v.product,
+                                v.quantity,
+                                v.unit_price,
+                                v.total,
+                                encaisse.get(v.id) ?? 0,
+                                Math.max(
+                                    0,
+                                    Number(v.total) -
+                                        (encaisse.get(v.id) ?? 0)
+                                ),
+                                METHODES[methodes.get(v.id) ?? ""] ?? "",
+                                v.batch_id
+                                    ? (bandes.find(
+                                          (b) => b.id === v.batch_id
+                                      )?.code ?? "")
+                                    : "",
+                            ])
+                        )
+                    }
+                    className="btn-secondaire min-h-10! px-3! text-xs!"
+                    title="Exporter en CSV (ouvrable dans Excel)"
+                >
+                    ⬇ Excel
+                </button>
             </div>
 
             <div className="carte flex items-center justify-between">

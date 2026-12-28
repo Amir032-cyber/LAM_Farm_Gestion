@@ -50,6 +50,47 @@ function db() {
     return dbPromise;
 }
 
+/** Vrai si l'erreur ressemble à une coupure réseau (pas une erreur métier). */
+export function estErreurReseau(error: { message?: string } | null): boolean {
+    if (!error?.message) return false;
+    return /fetch|network|hors ligne|hors-ligne|failed to fetch|load failed|timeout/i.test(
+        error.message
+    );
+}
+
+/**
+ * Exécute une écriture en ligne ; si le réseau est coupé (ou la requête
+ * échoue sur une erreur réseau), l'opération part dans la file hors-ligne.
+ * Retourne "envoye" | "file" | "erreur".
+ */
+export async function envoyerOuFile(opts: {
+    userId: string;
+    farmId: string;
+    type: TypeOperation;
+    payload: Record<string, unknown>;
+    /** UUID stable de l'opération (id de la fiche côté serveur). */
+    opId?: string;
+    enLigne: () => PromiseLike<{ error: SupaError | null }>;
+}): Promise<{ statut: "envoye" | "file" | "erreur"; erreur?: string }> {
+    const opId = opts.opId ?? crypto.randomUUID();
+    if (navigator.onLine) {
+        const { error } = await opts.enLigne();
+        if (!error) return { statut: "envoye" };
+        if (!estErreurReseau(error))
+            return { statut: "erreur", erreur: error.message };
+    }
+    await enqueue({
+        id: opId,
+        userId: opts.userId,
+        farmId: opts.farmId,
+        type: opts.type,
+        payload: opts.payload,
+        createdAt: Date.now(),
+        attempts: 0,
+    });
+    return { statut: "file" };
+}
+
 export async function enqueue(op: Operation) {
     await (await db()).put("outbox", op);
 }
@@ -159,17 +200,39 @@ async function executerOperation(
                 p_date: p.date,
                 p_label: p.label,
                 p_category: p.category ?? "divers",
-                p_direction: "depense",
+                p_direction: p.direction ?? "depense",
                 p_amount: p.amount,
                 p_method: p.payment_method ?? "especes",
                 p_batch: p.batch_id ?? null,
                 p_attachment: null,
             });
-        case "sale":
+        case "sale": {
+            // Client créé hors-ligne : on le retrouve ou le crée au moment
+            // de l'envoi (on est de nouveau authentifié).
+            let customerId = p.customer_id ?? null;
+            if (!customerId && p.customer_name) {
+                const nom = String(p.customer_name).trim();
+                const { data: exist } = await supabase
+                    .from("customers")
+                    .select("id")
+                    .eq("farm_id", op.farmId)
+                    .eq("name", nom)
+                    .maybeSingle();
+                if (exist) {
+                    customerId = exist.id;
+                } else {
+                    const { data: cree } = await supabase
+                        .from("customers")
+                        .insert({ farm_id: op.farmId, name: nom })
+                        .select("id")
+                        .single();
+                    customerId = cree?.id ?? null;
+                }
+            }
             return supabase.rpc("record_sale", {
                 p_op: op.id,
                 p_farm: op.farmId,
-                p_customer: p.customer_id ?? null,
+                p_customer: customerId,
                 p_batch: p.batch_id ?? null,
                 p_date: p.date,
                 p_product: p.product,
@@ -179,6 +242,7 @@ async function executerOperation(
                 p_due: p.due_date ?? null,
                 p_method: p.payment_method ?? "especes",
             });
+        }
         case "payment":
             return supabase.rpc("record_payment", {
                 p_op: op.id,
@@ -204,7 +268,28 @@ async function executerOperation(
                 p_performed_by: p.performed_by ?? null,
                 p_notes: p.notes ?? null,
             });
-        case "batch":
+        case "batch": {
+            // Fournisseur créé hors-ligne : résolu à l'envoi.
+            let supplierId = p.supplier_id ?? null;
+            if (!supplierId && p.supplier_name) {
+                const nom = String(p.supplier_name).trim();
+                const { data: exist } = await supabase
+                    .from("suppliers")
+                    .select("id")
+                    .eq("farm_id", op.farmId)
+                    .eq("name", nom)
+                    .maybeSingle();
+                if (exist) {
+                    supplierId = exist.id;
+                } else {
+                    const { data: cree } = await supabase
+                        .from("suppliers")
+                        .insert({ farm_id: op.farmId, name: nom })
+                        .select("id")
+                        .single();
+                    supplierId = cree?.id ?? null;
+                }
+            }
             return supabase.rpc("create_batch_purchase", {
                 p_op: op.id,
                 p_farm: op.farmId,
@@ -216,9 +301,10 @@ async function executerOperation(
                 p_count: p.initial_count,
                 p_total: p.purchase_total ?? 0,
                 p_paid: p.amount_paid ?? 0,
-                p_supplier: p.supplier_id ?? null,
+                p_supplier: supplierId,
                 p_method: p.payment_method ?? "especes",
             });
+        }
         default:
             return { error: { message: `Type inconnu : ${op.type}` } };
     }

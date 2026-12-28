@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { aujourdHuiISO } from "@/lib/calculs";
+import { avecCache } from "@/lib/horsligne/cache";
 import { enqueue } from "@/lib/horsligne/db";
 import MentionInput from "@/components/MentionInput";
 import type { Aliment, Bande, LogJournalier } from "@/lib/types";
@@ -75,39 +76,58 @@ export default function Registre() {
 
     const chargerBandes = useCallback(async () => {
         if (!ferme) return;
-        const { data } = await supabase
-            .from("batches")
-            .select("*")
-            .eq("farm_id", ferme.id)
-            .order("arrival_date", { ascending: false });
-        const bs = (data ?? []) as Bande[];
+        type CacheRegistre = {
+            bs: Bande[];
+            fs: Aliment[];
+            ef: { batch_id: string; effectif_present: number }[];
+            lf: LogJournalier[];
+        };
+        const data = await avecCache<CacheRegistre>(`registre:${ferme.id}`, async () => {
+            const [{ data: bs }, { data: fs }, { data: ef }, { data: lf }] =
+                await Promise.all([
+                    supabase
+                        .from("batches")
+                        .select("*")
+                        .eq("farm_id", ferme.id)
+                        .order("arrival_date", { ascending: false }),
+                    supabase
+                        .from("feeds")
+                        .select("*")
+                        .eq("farm_id", ferme.id),
+                    supabase
+                        .from("v_batch_effectif")
+                        .select("batch_id, effectif_present")
+                        .eq("farm_id", ferme.id),
+                    supabase
+                        .from("daily_logs")
+                        .select("*")
+                        .eq("farm_id", ferme.id)
+                        .order("log_date", { ascending: false })
+                        .limit(10),
+                ]);
+            return {
+                bs: (bs ?? []) as Bande[],
+                fs: (fs ?? []) as Aliment[],
+                ef: (ef ?? []) as {
+                    batch_id: string;
+                    effectif_present: number;
+                }[],
+                lf: (lf ?? []) as LogJournalier[],
+            };
+        });
+        if (!data) return;
+        const { bs, fs, ef, lf } = data;
         setBandes(bs);
         const actives = bs.filter((b) => b.status === "active");
         setBandesActives(actives);
         if (actives.length === 1) setBandeId(actives[0].id);
-        const { data: fs } = await supabase
-            .from("feeds")
-            .select("*")
-            .eq("farm_id", ferme.id);
-        setAliments((fs ?? []) as Aliment[]);
-        const { data: ef } = await supabase
-            .from("v_batch_effectif")
-            .select("batch_id, effectif_present")
-            .eq("farm_id", ferme.id);
+        setAliments(fs);
         setEffectifs(
             new Map(
-                ((ef ?? []) as { batch_id: string; effectif_present: number }[]).map(
-                    (e) => [e.batch_id, Number(e.effectif_present)]
-                )
+                ef.map((e) => [e.batch_id, Number(e.effectif_present)])
             )
         );
-        const { data: lf } = await supabase
-            .from("daily_logs")
-            .select("*")
-            .eq("farm_id", ferme.id)
-            .order("log_date", { ascending: false })
-            .limit(10);
-        setDernieresFiches((lf ?? []) as LogJournalier[]);
+        setDernieresFiches(lf);
     }, [ferme, supabase]);
 
     useEffect(() => {

@@ -10,6 +10,7 @@ import {
 } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { urlAvatar } from "@/lib/avatar";
+import { cacheEcrire, cacheLire } from "@/lib/horsligne/cache";
 import type { User } from "@supabase/supabase-js";
 import type {
     ContactEquipe,
@@ -55,11 +56,46 @@ export function FermeProvider({ children }: { children: ReactNode }) {
 
     const recharger = useCallback(async () => {
         setChargement(true);
-        const {
-            data: { user },
-        } = await supabase.auth.getUser();
-        setUser(user ?? null);
+        // getUser() exige le réseau ; hors-ligne on retombe sur la session
+        // locale (getSession lit le stockage, sans appel serveur).
+        let user: User | null = null;
+        try {
+            const {
+                data: { user: u },
+            } = await supabase.auth.getUser();
+            user = u ?? null;
+        } catch {
+            user = null;
+        }
         if (!user) {
+            const {
+                data: { session },
+            } = await supabase.auth.getSession();
+            user = session?.user ?? null;
+        }
+        setUser(user ?? null);
+
+        // Hors-ligne : on restaure le dernier contexte connu depuis
+        // IndexedDB — l'application reste utilisable (lecture + file).
+        if (!navigator.onLine || !user) {
+            if (user) {
+                const cached = await cacheLire<{
+                    ferme: Ferme | null;
+                    role: RoleMembre | null;
+                    membres: Membre[];
+                    annuaire: ContactEquipe[];
+                    avatarUrl: string | null;
+                }>(`contexte:${user.id}`);
+                if (cached) {
+                    setFerme(cached.ferme);
+                    setRole(cached.role);
+                    setMembres(cached.membres);
+                    setAnnuaire(cached.annuaire);
+                    setAvatarUrl(cached.avatarUrl);
+                    setChargement(false);
+                    return;
+                }
+            }
             setFerme(null);
             setRole(null);
             setMembres([]);
@@ -68,6 +104,7 @@ export function FermeProvider({ children }: { children: ReactNode }) {
             setChargement(false);
             return;
         }
+
         const { data: ms } = await supabase
             .from("farm_members")
             .select("farm_id, user_id, role, status")
@@ -117,13 +154,21 @@ export function FermeProvider({ children }: { children: ReactNode }) {
                 avatar_url: urlAvatar(n?.avatar_path),
             };
         });
+        const avatar =
+            contacts.find((c) => c.user_id === user.id)?.avatar_url ?? null;
         setFerme(f ?? null);
         setRole(actif.role as RoleMembre);
         setMembres(tous ?? []);
         setAnnuaire(contacts);
-        setAvatarUrl(
-            contacts.find((c) => c.user_id === user.id)?.avatar_url ?? null
-        );
+        setAvatarUrl(avatar);
+        // Mémorise le contexte pour une ouverture hors-ligne.
+        void cacheEcrire(`contexte:${user.id}`, {
+            ferme: f ?? null,
+            role: actif.role as RoleMembre,
+            membres: tous ?? [],
+            annuaire: contacts,
+            avatarUrl: avatar,
+        });
         setChargement(false);
     }, [supabase]);
 

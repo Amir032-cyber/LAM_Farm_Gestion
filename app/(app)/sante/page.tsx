@@ -5,6 +5,8 @@ import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatDate, aujourdHuiISO } from "@/lib/calculs";
 import MentionInput from "@/components/MentionInput";
+import { envoyerOuFile } from "@/lib/horsligne/db";
+import { avecCache } from "@/lib/horsligne/cache";
 import type { Bande, Soin } from "@/lib/types";
 
 const TYPES = [
@@ -44,23 +46,31 @@ export default function Sante() {
 
     const charger = useCallback(async () => {
         if (!ferme) return;
-        const [{ data: hs }, { data: bs }] = await Promise.all([
-            supabase
-                .from("health_logs")
-                .select("*")
-                .eq("farm_id", ferme.id)
-                .order("done_at", { ascending: false })
-                .limit(100),
-            supabase
-                .from("batches")
-                .select("*")
-                .eq("farm_id", ferme.id)
-                .eq("status", "active"),
-        ]);
-        setSoins((hs as Soin[]) ?? []);
-        setBandes((bs as Bande[]) ?? []);
-        if (!form.batch_id && bs?.[0])
-            setForm((f) => ({ ...f, batch_id: bs[0].id }));
+        type CacheSante = { hs: Soin[]; bs: Bande[] };
+        const d = await avecCache<CacheSante>(`sante:${ferme.id}`, async () => {
+            const [{ data: hs }, { data: bs }] = await Promise.all([
+                supabase
+                    .from("health_logs")
+                    .select("*")
+                    .eq("farm_id", ferme.id)
+                    .order("done_at", { ascending: false })
+                    .limit(100),
+                supabase
+                    .from("batches")
+                    .select("*")
+                    .eq("farm_id", ferme.id)
+                    .eq("status", "active"),
+            ]);
+            return {
+                hs: (hs as Soin[]) ?? [],
+                bs: (bs as Bande[]) ?? [],
+            };
+        });
+        if (!d) return;
+        setSoins(d.hs);
+        setBandes(d.bs);
+        if (!form.batch_id && d.bs[0])
+            setForm((f) => ({ ...f, batch_id: d.bs[0].id }));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [ferme, supabase]);
 
@@ -82,24 +92,53 @@ export default function Sante() {
         }
         setEnvoi(true);
         try {
-            const { error } = await supabase.rpc("record_health_event", {
-                p_op: crypto.randomUUID(),
-                p_farm: ferme.id,
-                p_batch: form.batch_id,
-                p_date: form.date,
-                p_kind: form.kind,
-                p_product: form.product.trim(),
-                p_plan: null,
-                p_lot: form.lot_number || null,
-                p_expiry: form.expiry_date || null,
-                p_quantity: form.quantity || null,
-                p_withdrawal: form.withdrawal_until || null,
-                p_cost: Number(form.cost) || 0,
-                p_performed_by: form.performed_by || null,
-                p_notes: form.notes || null,
+            const {
+                data: { user },
+            } = await supabase.auth.getUser();
+            if (!user) throw new Error("Session expirée, reconnectez-vous.");
+            const opId = crypto.randomUUID();
+            const r = await envoyerOuFile({
+                userId: user.id,
+                farmId: ferme.id,
+                type: "health_event",
+                opId,
+                payload: {
+                    batch_id: form.batch_id,
+                    date: form.date,
+                    kind: form.kind,
+                    product: form.product.trim(),
+                    lot_number: form.lot_number || null,
+                    expiry_date: form.expiry_date || null,
+                    quantity: form.quantity || null,
+                    withdrawal_until: form.withdrawal_until || null,
+                    cost: Number(form.cost) || 0,
+                    performed_by: form.performed_by || null,
+                    notes: form.notes || null,
+                },
+                enLigne: () =>
+                    supabase.rpc("record_health_event", {
+                        p_op: opId,
+                        p_farm: ferme.id,
+                        p_batch: form.batch_id,
+                        p_date: form.date,
+                        p_kind: form.kind,
+                        p_product: form.product.trim(),
+                        p_plan: null,
+                        p_lot: form.lot_number || null,
+                        p_expiry: form.expiry_date || null,
+                        p_quantity: form.quantity || null,
+                        p_withdrawal: form.withdrawal_until || null,
+                        p_cost: Number(form.cost) || 0,
+                        p_performed_by: form.performed_by || null,
+                        p_notes: form.notes || null,
+                    }),
             });
-            if (error) throw error;
-            setMsg("Soin enregistré.");
+            if (r.statut === "erreur") throw new Error(r.erreur);
+            setMsg(
+                r.statut === "file"
+                    ? "Hors ligne : soin gardé, sera envoyé automatiquement."
+                    : "Soin enregistré."
+            );
             setForm((f) => ({
                 ...f,
                 product: "",
@@ -111,7 +150,7 @@ export default function Sante() {
                 notes: "",
             }));
             setOuvert(false);
-            void charger();
+            if (r.statut === "envoye") void charger();
         } catch (err) {
             setErreur(err instanceof Error ? err.message : "Enregistrement impossible.");
         } finally {

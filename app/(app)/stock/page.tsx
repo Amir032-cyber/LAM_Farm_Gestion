@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatKg, formatMontant, aujourdHuiISO } from "@/lib/calculs";
 import { enqueue } from "@/lib/horsligne/db";
+import { avecCache } from "@/lib/horsligne/cache";
 import type { Aliment, Outil, StockVue, Fournisseur } from "@/lib/types";
 
 const ETATS_OUTIL: Record<string, string> = {
@@ -59,25 +60,46 @@ export default function Stock() {
 
     const charger = useCallback(async () => {
         if (!ferme) return;
-        const [{ data: st }, { data: fs }, { data: ts }, { data: fsu }] =
-            await Promise.all([
-                supabase.from("v_feed_stock").select("*").eq("farm_id", ferme.id),
-                supabase.from("feeds").select("*").eq("farm_id", ferme.id),
-                supabase
-                    .from("tools_equipment")
-                    .select("*")
-                    .eq("farm_id", ferme.id)
-                    .order("purchase_date", { ascending: false }),
-                supabase.from("suppliers").select("*").eq("farm_id", ferme.id),
-            ]);
-        setStocks((st as StockVue[]) ?? []);
-        setAliments((fs as Aliment[]) ?? []);
-        setFournisseurs((fsu as Fournisseur[]) ?? []);
-        setOutils((ts as Outil[]) ?? []);
-        if (!achat.feed_id && fs?.[0])
-            setAchat((a) => ({ ...a, feed_id: fs[0].id }));
-        if (!mvt.feed_id && fs?.[0])
-            setMvt((m) => ({ ...m, feed_id: fs[0].id }));
+        type CacheStock = {
+            st: StockVue[];
+            fs: Aliment[];
+            ts: Outil[];
+            fsu: Fournisseur[];
+        };
+        const d = await avecCache<CacheStock>(`stock:${ferme.id}`, async () => {
+            const [{ data: st }, { data: fs }, { data: ts }, { data: fsu }] =
+                await Promise.all([
+                    supabase
+                        .from("v_feed_stock")
+                        .select("*")
+                        .eq("farm_id", ferme.id),
+                    supabase.from("feeds").select("*").eq("farm_id", ferme.id),
+                    supabase
+                        .from("tools_equipment")
+                        .select("*")
+                        .eq("farm_id", ferme.id)
+                        .order("purchase_date", { ascending: false }),
+                    supabase
+                        .from("suppliers")
+                        .select("*")
+                        .eq("farm_id", ferme.id),
+                ]);
+            return {
+                st: (st as StockVue[]) ?? [],
+                fs: (fs as Aliment[]) ?? [],
+                ts: (ts as Outil[]) ?? [],
+                fsu: (fsu as Fournisseur[]) ?? [],
+            };
+        });
+        if (!d) return;
+        setStocks(d.st);
+        setAliments(d.fs);
+        setFournisseurs(d.fsu);
+        setOutils(d.ts);
+        if (!achat.feed_id && d.fs[0])
+            setAchat((a) => ({ ...a, feed_id: d.fs[0].id }));
+        if (!mvt.feed_id && d.fs[0])
+            setMvt((m) => ({ ...m, feed_id: d.fs[0].id }));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [ferme, supabase]);
 

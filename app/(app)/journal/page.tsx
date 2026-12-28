@@ -5,6 +5,9 @@ import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { antiFormule, formatDate, formatMontant } from "@/lib/calculs";
 import MentionInput from "@/components/MentionInput";
+import { envoyerOuFile } from "@/lib/horsligne/db";
+import { avecCache } from "@/lib/horsligne/cache";
+import { telechargerCSV } from "@/lib/export";
 import type { Bande, EcritureJournal } from "@/lib/types";
 
 // Liste unifiée inspirée de la référence : les mêmes catégories
@@ -73,6 +76,7 @@ export default function Journal() {
     const [annulation, setAnnulation] = useState<EcritureJournal | null>(null);
     const [motif, setMotif] = useState("");
     const [preuve, setPreuve] = useState<File | null>(null);
+    const [envoi, setEnvoi] = useState(false);
     const [filtreType, setFiltreType] = useState<"tout" | "recette" | "depense">("tout");
     const [filtreCat, setFiltreCat] = useState("toutes");
     const [recherche, setRecherche] = useState("");
@@ -84,21 +88,34 @@ export default function Journal() {
 
     const charger = useCallback(async () => {
         if (!ferme || !peutVoirArgent) return;
-        const { data } = await supabase
-            .from("v_journal_balance")
-            .select("*")
-            .eq("farm_id", ferme.id)
-            .gte("entry_date", debut)
-            .lte("entry_date", fin)
-            .order("entry_date")
-            .order("created_at")
-            .order("id");
-        setEcritures((data as EcritureJournal[]) ?? []);
-        const { data: bs } = await supabase
-            .from("batches")
-            .select("id, code")
-            .eq("farm_id", ferme.id);
-        setBandes((bs as Bande[]) ?? []);
+        type CacheJournal = { ecritures: EcritureJournal[]; bs: Bande[] };
+        const d = await avecCache<CacheJournal>(
+            `journal:${ferme.id}:${debut}:${fin}`,
+            async () => {
+                const [{ data }, { data: bs }] = await Promise.all([
+                    supabase
+                        .from("v_journal_balance")
+                        .select("*")
+                        .eq("farm_id", ferme.id)
+                        .gte("entry_date", debut)
+                        .lte("entry_date", fin)
+                        .order("entry_date")
+                        .order("created_at")
+                        .order("id"),
+                    supabase
+                        .from("batches")
+                        .select("id, code")
+                        .eq("farm_id", ferme.id),
+                ]);
+                return {
+                    ecritures: (data as EcritureJournal[]) ?? [],
+                    bs: (bs as Bande[]) ?? [],
+                };
+            }
+        );
+        if (!d) return;
+        setEcritures(d.ecritures);
+        setBandes(d.bs);
     }, [ferme, supabase, debut, fin, peutVoirArgent]);
 
     useEffect(() => {
@@ -146,41 +163,75 @@ export default function Journal() {
             return;
         }
         const opId = crypto.randomUUID();
-        let attachment: string | null = null;
-        if (preuve) {
-            const ext =
-                preuve.name.split(".").pop()?.toLowerCase() || "jpg";
-            attachment = `${ferme.id}/journal/${opId}.${ext}`;
-            const { error: upErr } = await supabase.storage
-                .from("preuves")
-                .upload(attachment, preuve, {
-                    contentType: preuve.type || "image/jpeg",
-                });
-            if (upErr) {
-                setErreur(upErr.message);
-                return;
+        setEnvoi(true);
+        try {
+            const {
+                data: { user },
+            } = await supabase.auth.getUser();
+            if (!user) throw new Error("Session expirée, reconnectez-vous.");
+
+            // Photo de preuve : en ligne uniquement (le stockage exige le réseau)
+            let attachment: string | null = null;
+            if (preuve && navigator.onLine) {
+                const ext =
+                    preuve.name.split(".").pop()?.toLowerCase() || "jpg";
+                attachment = `${ferme.id}/journal/${opId}.${ext}`;
+                const { error: upErr } = await supabase.storage
+                    .from("preuves")
+                    .upload(attachment, preuve, {
+                        contentType: preuve.type || "image/jpeg",
+                    });
+                if (upErr) {
+                    setErreur(upErr.message);
+                    return;
+                }
             }
+
+            const r = await envoyerOuFile({
+                userId: user.id,
+                farmId: ferme.id,
+                type: "expense",
+                opId,
+                payload: {
+                    date: form.date,
+                    label: form.label.trim(),
+                    category: form.category,
+                    direction: form.direction,
+                    amount: montant,
+                    payment_method: form.method,
+                    batch_id: form.batch_id || null,
+                },
+                enLigne: () =>
+                    supabase.rpc("record_journal_entry", {
+                        p_op: opId,
+                        p_farm: ferme.id,
+                        p_date: form.date,
+                        p_label: form.label.trim(),
+                        p_category: form.category,
+                        p_direction: form.direction,
+                        p_amount: montant,
+                        p_method: form.method,
+                        p_batch: form.batch_id || null,
+                        p_attachment: attachment,
+                    }),
+            });
+            if (r.statut === "erreur") throw new Error(r.erreur);
+
+            setMsg(
+                r.statut === "file"
+                    ? "Hors ligne : écriture gardée, sera envoyée automatiquement."
+                    : "Écriture enregistrée."
+            );
+            setForm((f) => ({ ...f, label: "", amount: "" }));
+            setPreuve(null);
+            if (r.statut === "envoye") void charger();
+        } catch (err) {
+            setErreur(
+                err instanceof Error ? err.message : "Enregistrement impossible."
+            );
+        } finally {
+            setEnvoi(false);
         }
-        const { error } = await supabase.rpc("record_journal_entry", {
-            p_op: opId,
-            p_farm: ferme.id,
-            p_date: form.date,
-            p_label: form.label.trim(),
-            p_category: form.category,
-            p_direction: form.direction,
-            p_amount: montant,
-            p_method: form.method,
-            p_batch: form.batch_id || null,
-            p_attachment: attachment,
-        });
-        if (error) {
-            setErreur(error.message);
-            return;
-        }
-        setMsg("Écriture enregistrée.");
-        setForm((f) => ({ ...f, label: "", amount: "" }));
-        setPreuve(null);
-        void charger();
     }
 
     async function confirmerAnnulation() {
@@ -301,6 +352,44 @@ export default function Journal() {
                         ))}
                     </select>
                 </div>
+                <button
+                    type="button"
+                    onClick={() =>
+                        telechargerCSV(
+                            `journal-${debut}-${fin}`,
+                            [
+                                "Date",
+                                "Libellé",
+                                "Catégorie",
+                                "Type",
+                                "Montant",
+                                "Mode de paiement",
+                                "Bande",
+                            ],
+                            ecrituresFiltrees.map((e) => [
+                                e.entry_date,
+                                e.label,
+                                LABELS[e.category] ?? e.category,
+                                e.direction === "recette"
+                                    ? "Recette"
+                                    : "Dépense",
+                                e.direction === "recette"
+                                    ? e.amount
+                                    : -e.amount,
+                                e.payment_method ?? "",
+                                e.batch_id
+                                    ? (bandes.find(
+                                          (b) => b.id === e.batch_id
+                                      )?.code ?? "")
+                                    : "",
+                            ])
+                        )
+                    }
+                    className="btn-secondaire min-h-10! shrink-0 px-3! text-xs!"
+                    title="Exporter en CSV (ouvrable dans Excel)"
+                >
+                    ⬇ Excel
+                </button>
                 <input
                     className="champ min-h-10!"
                     placeholder="Rechercher un libellé…"
@@ -570,7 +659,11 @@ export default function Journal() {
                             {msg}
                         </p>
                     )}
-                    <button type="submit" className="btn-primaire">
+                    <button
+                        type="submit"
+                        disabled={envoi}
+                        className="btn-primaire"
+                    >
                         Enregistrer l'écriture
                     </button>
                 </form>

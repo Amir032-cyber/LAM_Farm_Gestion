@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { ageEnSemaines, formatDate, formatMontant, aujourdHuiISO } from "@/lib/calculs";
+import { envoyerOuFile } from "@/lib/horsligne/db";
+import { avecCache } from "@/lib/horsligne/cache";
 import type { Bande } from "@/lib/types";
 
 const vide = {
@@ -33,12 +35,15 @@ export default function Bandes() {
 
     const charger = useCallback(async () => {
         if (!ferme) return;
-        const { data } = await supabase
-            .from("batches")
-            .select("*")
-            .eq("farm_id", ferme.id)
-            .order("arrival_date", { ascending: false });
-        setBandes((data as Bande[]) ?? []);
+        const d = await avecCache<Bande[]>(`bandes:${ferme.id}`, async () => {
+            const { data } = await supabase
+                .from("batches")
+                .select("*")
+                .eq("farm_id", ferme.id)
+                .order("arrival_date", { ascending: false });
+            return (data as Bande[]) ?? [];
+        });
+        if (d) setBandes(d);
     }, [ferme, supabase]);
 
     useEffect(() => {
@@ -61,46 +66,82 @@ export default function Bandes() {
         }
         setEnvoi(true);
         try {
-            // fournisseur : recherche ou création par nom
+            const {
+                data: { user },
+            } = await supabase.auth.getUser();
+            if (!user) throw new Error("Session expirée, reconnectez-vous.");
+            const opId = crypto.randomUUID();
+
+            // fournisseur : recherche ou création par nom (en ligne) ;
+            // hors-ligne le nom est conservé et résolu à l'envoi.
             let supplierId: string | null = null;
+            let supplierName: string | null = null;
             if (form.supplier_name.trim()) {
-                const nom = form.supplier_name.trim();
-                const { data: exist } = await supabase
-                    .from("suppliers")
-                    .select("id")
-                    .eq("farm_id", ferme.id)
-                    .eq("name", nom)
-                    .maybeSingle();
-                if (exist) {
-                    supplierId = exist.id;
-                } else {
-                    const { data: cree } = await supabase
+                supplierName = form.supplier_name.trim();
+                if (navigator.onLine) {
+                    const { data: exist } = await supabase
                         .from("suppliers")
-                        .insert({ farm_id: ferme.id, name: nom })
                         .select("id")
-                        .single();
-                    supplierId = cree?.id ?? null;
+                        .eq("farm_id", ferme.id)
+                        .eq("name", supplierName)
+                        .maybeSingle();
+                    if (exist) {
+                        supplierId = exist.id;
+                    } else {
+                        const { data: cree } = await supabase
+                            .from("suppliers")
+                            .insert({ farm_id: ferme.id, name: supplierName })
+                            .select("id")
+                            .single();
+                        supplierId = cree?.id ?? null;
+                    }
                 }
             }
-            const { error } = await supabase.rpc("create_batch_purchase", {
-                p_op: crypto.randomUUID(),
-                p_farm: ferme.id,
-                p_code: form.code.trim(),
-                p_kind: form.kind,
-                p_breed: form.breed || null,
-                p_arrival: form.arrival_date,
-                p_age_days: Number(form.age_days_at_arrival) || 0,
-                p_count: Number(form.initial_count),
-                p_total: total,
-                p_paid: paye,
-                p_supplier: supplierId,
-                p_method: form.payment_method,
+
+            const r = await envoyerOuFile({
+                userId: user.id,
+                farmId: ferme.id,
+                type: "batch",
+                opId,
+                payload: {
+                    code: form.code.trim(),
+                    kind: form.kind,
+                    breed: form.breed || null,
+                    arrival_date: form.arrival_date,
+                    age_days_at_arrival:
+                        Number(form.age_days_at_arrival) || 0,
+                    initial_count: Number(form.initial_count),
+                    purchase_total: total,
+                    amount_paid: paye,
+                    supplier_id: supplierId,
+                    supplier_name: supplierName,
+                    payment_method: form.payment_method,
+                },
+                enLigne: () =>
+                    supabase.rpc("create_batch_purchase", {
+                        p_op: opId,
+                        p_farm: ferme.id,
+                        p_code: form.code.trim(),
+                        p_kind: form.kind,
+                        p_breed: form.breed || null,
+                        p_arrival: form.arrival_date,
+                        p_age_days: Number(form.age_days_at_arrival) || 0,
+                        p_count: Number(form.initial_count),
+                        p_total: total,
+                        p_paid: paye,
+                        p_supplier: supplierId,
+                        p_method: form.payment_method,
+                    }),
             });
-            if (error) throw error;
-            setMsg("Bande créée.");
+            if (r.statut === "erreur") throw new Error(r.erreur);
+            setMsg(
+                r.statut === "file"
+                    ? "Hors ligne : bande gardée, sera créée automatiquement."
+                    : "Bande créée."
+            );
             setForm(vide);
             setOuvert(false);
-            void charger();
+            if (r.statut === "envoye") void charger();
         } catch (err) {
             setErreur(err instanceof Error ? err.message : "Création impossible.");
         } finally {
