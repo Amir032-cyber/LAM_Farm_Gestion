@@ -80,6 +80,7 @@ export default function Journal() {
     const [filtreType, setFiltreType] = useState<"tout" | "recette" | "depense">("tout");
     const [filtreCat, setFiltreCat] = useState("toutes");
     const [recherche, setRecherche] = useState("");
+    const [apercu, setApercu] = useState<EcritureJournal | null>(null);
 
     const peutEcrire =
         role === "proprietaire" ||
@@ -306,22 +307,34 @@ export default function Journal() {
             </div>
 
             <div className="carte grid grid-cols-3 gap-2 text-center">
-                <div>
+                <button
+                    type="button"
+                    onClick={() => setFiltreType("recette")}
+                    className={`rounded-xl p-1 transition ${filtreType === "recette" ? "bg-green-50 ring-2 ring-green-600" : "hover:bg-slate-50"}`}
+                >
                     <p className="etiquette">Recettes</p>
                     <p className="font-bold text-green-700">
                         {formatMontant(totaux.recettes)} F
                     </p>
-                </div>
-                <div>
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setFiltreType("depense")}
+                    className={`rounded-xl p-1 transition ${filtreType === "depense" ? "bg-red-50 ring-2 ring-red-500" : "hover:bg-slate-50"}`}
+                >
                     <p className="etiquette">Dépenses</p>
                     <p className="font-bold text-red-700">
                         {formatMontant(totaux.depenses)} F
                     </p>
-                </div>
-                <div>
+                </button>
+                <button
+                    type="button"
+                    onClick={() => setFiltreType("tout")}
+                    className={`rounded-xl p-1 transition ${filtreType === "tout" ? "bg-slate-100 ring-2 ring-slate-500" : "hover:bg-slate-50"}`}
+                >
                     <p className="etiquette">Solde</p>
                     <p className="font-bold">{formatMontant(totaux.solde)} F</p>
-                </div>
+                </button>
             </div>
 
             <div className="carte flex flex-col gap-2">
@@ -439,14 +452,15 @@ export default function Journal() {
                         {ecrituresFiltrees.map((e) => (
                             <tr
                                 key={e.id}
-                                className={`border-b border-slate-100 ${
+                                onClick={() => setApercu(e)}
+                                className={`cursor-pointer border-b border-slate-100 transition hover:bg-green-50/60 ${
                                     e.reverses_id ? "text-slate-400 italic" : ""
                                 }`}
                             >
                                 <td className="py-2 pr-2 whitespace-nowrap">
                                     {formatDate(e.entry_date)}
                                 </td>
-                                <td className="py-2 pr-2">
+                                <td className="py-2 pr-2 break-words">
                                     {e.label}
                                     {e.reverses_id && (
                                         <span className="ml-1 text-xs">
@@ -460,11 +474,12 @@ export default function Journal() {
                                     )}
                                     {e.attachment_path && (
                                         <button
-                                            onClick={() =>
+                                            onClick={(ev) => {
+                                                ev.stopPropagation();
                                                 void voirPreuve(
                                                     e.attachment_path!
-                                                )
-                                            }
+                                                );
+                                            }}
                                             className="mt-0.5 block text-xs font-semibold text-green-800 underline"
                                         >
                                             📎 Voir la preuve
@@ -488,7 +503,10 @@ export default function Journal() {
                                     <td className="py-2 pl-2 text-right">
                                         {!e.reverses_id && (
                                             <button
-                                                onClick={() => setAnnulation(e)}
+                                                onClick={(ev) => {
+                                                    ev.stopPropagation();
+                                                    setAnnulation(e);
+                                                }}
                                                 className="text-xs font-semibold text-red-700 underline"
                                             >
                                                 Annuler
@@ -667,6 +685,116 @@ export default function Journal() {
                         Enregistrer l'écriture
                     </button>
                 </form>
+            )}
+
+            {/* Aperçu d'une écriture */}
+            {apercu && (
+                <div
+                    className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center"
+                    onClick={() => setApercu(null)}
+                >
+                    <div
+                        className="w-full max-w-md rounded-2xl bg-white p-5"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-start justify-between gap-2">
+                            <div>
+                                <p
+                                    className={`text-[11px] font-bold uppercase tracking-wide ${
+                                        apercu.direction === "recette"
+                                            ? "text-green-700"
+                                            : "text-red-700"
+                                    }`}
+                                >
+                                    {apercu.direction === "recette"
+                                        ? "↑ Recette"
+                                        : "↓ Dépense"}
+                                    {apercu.reverses_id ? " · annulation" : ""}
+                                </p>
+                                <h2 className="mt-0.5 break-words text-lg font-bold">
+                                    {apercu.label}
+                                </h2>
+                            </div>
+                            <button
+                                onClick={() => setApercu(null)}
+                                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                            >
+                                ✕
+                            </button>
+                        </div>
+                        <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                            <div>
+                                <dt className="etiquette">Montant</dt>
+                                <dd
+                                    className={`font-bold ${
+                                        apercu.direction === "recette"
+                                            ? "text-green-700"
+                                            : "text-red-700"
+                                    }`}
+                                >
+                                    {formatMontant(apercu.amount)} F
+                                </dd>
+                            </div>
+                            <div>
+                                <dt className="etiquette">Solde après</dt>
+                                <dd className="font-bold">
+                                    {formatMontant(apercu.balance)} F
+                                </dd>
+                            </div>
+                            <div>
+                                <dt className="etiquette">Date</dt>
+                                <dd>{formatDate(apercu.entry_date)}</dd>
+                            </div>
+                            <div>
+                                <dt className="etiquette">Catégorie</dt>
+                                <dd>{LABELS[apercu.category] ?? apercu.category}</dd>
+                            </div>
+                            <div>
+                                <dt className="etiquette">Paiement</dt>
+                                <dd className="capitalize">
+                                    {(apercu.payment_method ?? "").replace(/_/g, " ")}
+                                </dd>
+                            </div>
+                            <div>
+                                <dt className="etiquette">Bande</dt>
+                                <dd>
+                                    {apercu.batch_id
+                                        ? (bandes.find(
+                                              (b) => b.id === apercu.batch_id
+                                          )?.code ?? "—")
+                                        : "—"}
+                                </dd>
+                            </div>
+                            {apercu.reason && (
+                                <div className="col-span-2">
+                                    <dt className="etiquette">Motif</dt>
+                                    <dd>{apercu.reason}</dd>
+                                </div>
+                            )}
+                        </dl>
+                        {apercu.attachment_path && (
+                            <button
+                                onClick={() =>
+                                    void voirPreuve(apercu.attachment_path!)
+                                }
+                                className="btn-secondaire mt-4 w-full"
+                            >
+                                📎 Voir la preuve jointe
+                            </button>
+                        )}
+                        {peutEcrire && !apercu.reverses_id && (
+                            <button
+                                onClick={() => {
+                                    setApercu(null);
+                                    setAnnulation(apercu);
+                                }}
+                                className="btn-danger mt-2 w-full"
+                            >
+                                Annuler cette écriture
+                            </button>
+                        )}
+                    </div>
+                </div>
             )}
 
             {annulation && (

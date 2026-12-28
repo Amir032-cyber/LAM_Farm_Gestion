@@ -1,4 +1,5 @@
 const { app, BrowserWindow, shell } = require("electron");
+const path = require("path");
 
 const URL_APP = "https://avicultpro.laminesytraore004.workers.dev";
 
@@ -10,7 +11,7 @@ function createWindow() {
         minHeight: 640,
         autoHideMenuBar: true,
         backgroundColor: "#f7f3ec",
-        icon: undefined,
+        icon: path.join(__dirname, "icon.png"),
         webPreferences: {
             contextIsolation: true,
             nodeIntegration: false,
@@ -18,6 +19,15 @@ function createWindow() {
     });
 
     win.loadURL(URL_APP);
+
+    // Hors ligne / erreur réseau : page dédiée au lieu de l'écran blanc
+    // « site impossible à atteindre » d'Electron.
+    win.webContents.on("did-fail-load", (event, errorCode, errorDesc, url, isMainFrame) => {
+        // -3 = ERR_ABORTED (navigation annulée, cas normal)
+        if (isMainFrame && errorCode !== -3) {
+            win.loadFile(path.join(__dirname, "offline.html"));
+        }
+    });
 
     // Les liens externes (Google, etc.) s'ouvrent dans le navigateur
     win.webContents.setWindowOpenHandler(({ url }) => {

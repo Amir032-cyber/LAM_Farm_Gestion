@@ -6,7 +6,36 @@ import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { aujourdHuiISO } from "@/lib/calculs";
 import { envoyerOuFile } from "@/lib/horsligne/db";
-import { telechargerCSV } from "@/lib/export";
+/** Télécharge une feuille Excel (.xlsx) avec ligne de totaux en formules. */
+function telechargerXLSX(
+    nomFichier: string,
+    feuille: string,
+    entetes: string[],
+    lignes: unknown[][],
+    colonnesTotal: number[] = []
+) {
+    const wb = XLSX.utils.book_new();
+    const aoa: unknown[][] = [entetes, ...lignes];
+    if (lignes.length > 0 && colonnesTotal.length > 0) {
+        const derniere = lignes.length + 1;
+        aoa.push(
+            entetes.map((_, i) => {
+                if (i === 0) return "TOTAL";
+                if (!colonnesTotal.includes(i)) return "";
+                const col = XLSX.utils.encode_col(i);
+                return {
+                    t: "n" as const,
+                    f: `SUM(${col}2:${col}${derniere})`,
+                    z: "#,##0",
+                };
+            })
+        );
+    }
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws["!cols"] = entetes.map((h) => ({ wch: Math.min(32, Math.max(10, h.length + 4)) }));
+    XLSX.utils.book_append_sheet(wb, ws, feuille);
+    XLSX.writeFile(wb, `${nomFichier}.xlsx`);
+}
 import type { Bande, ProduitVente } from "@/lib/types";
 
 // ---------------------------------------------------------------------
@@ -260,8 +289,9 @@ export default function Donnees() {
                             e.batch_id ?? "",
                         ]
                     );
-                    telechargerCSV(
+                    telechargerXLSX(
                         `journal-${ferme.name}`,
+                        "Journal",
                         [
                             "Date",
                             "Libellé",
@@ -271,7 +301,8 @@ export default function Donnees() {
                             "Paiement",
                             "Bande ID",
                         ],
-                        lignes
+                        lignes,
+                        [4]
                     );
                 } else if (quoi === "ventes") {
                     const { data: v, error } = await supabase
@@ -292,8 +323,9 @@ export default function Donnees() {
                             x.sale_id,
                             (paye.get(x.sale_id) ?? 0) + Number(x.amount)
                         );
-                    telechargerCSV(
+                    telechargerXLSX(
                         `ventes-${ferme.name}`,
+                        "Ventes",
                         [
                             "Date",
                             "Produit",
@@ -315,7 +347,8 @@ export default function Donnees() {
                                 Number(x.total) -
                                     (paye.get(x.id as string) ?? 0)
                             ),
-                        ])
+                        ]),
+                        [4, 5, 6]
                     );
                 } else if (quoi === "registre") {
                     const { data, error } = await supabase
@@ -325,8 +358,9 @@ export default function Donnees() {
                         .order("log_date", { ascending: false })
                         .limit(5000);
                     if (error) throw error;
-                    telechargerCSV(
+                    telechargerXLSX(
                         `registre-${ferme.name}`,
+                        "Registre",
                         [
                             "Date",
                             "Bande ID",
@@ -352,7 +386,8 @@ export default function Donnees() {
                                 l.laying_rate,
                                 l.note,
                             ]
-                        )
+                        ),
+                        [2, 3, 4, 5, 6, 7, 8]
                     );
                 } else if (quoi === "stock") {
                     const { data, error } = await supabase
@@ -360,8 +395,9 @@ export default function Donnees() {
                         .select("*")
                         .eq("farm_id", ferme.id);
                     if (error) throw error;
-                    telechargerCSV(
+                    telechargerXLSX(
                         `stock-${ferme.name}`,
+                        "Stock",
                         ["Aliment", "Stock (kg)", "Sac (kg)", "Jours restants"],
                         ((data ?? []) as Record<string, unknown>[]).map(
                             (s) => [
@@ -370,7 +406,8 @@ export default function Donnees() {
                                 s.bag_weight_kg,
                                 s.days_left,
                             ]
-                        )
+                        ),
+                        [1]
                     );
                 } else {
                     const { data, error } = await supabase
@@ -380,8 +417,9 @@ export default function Donnees() {
                         .order("done_at", { ascending: false })
                         .limit(5000);
                     if (error) throw error;
-                    telechargerCSV(
+                    telechargerXLSX(
                         `sante-${ferme.name}`,
+                        "Santé",
                         [
                             "Date",
                             "Type",
@@ -403,7 +441,8 @@ export default function Donnees() {
                                 h.cost,
                                 h.notes,
                             ]
-                        )
+                        ),
+                        [6]
                     );
                 }
                 setExportMsg("Fichier Excel/CSV téléchargé.");

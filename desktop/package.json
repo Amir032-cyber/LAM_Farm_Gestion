@@ -20,6 +20,7 @@
         },
         "win": {
             "target": ["portable"],
+            "icon": "icon.png",
             "artifactName": "AvicultPro-Setup-${version}.exe"
         },
         "portable": {

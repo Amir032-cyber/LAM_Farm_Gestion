@@ -50,6 +50,19 @@ h1,
 h2 {
     font-family: var(--font-display);
     letter-spacing: -0.01em;
+    overflow-wrap: break-word;
+}
+
+/* Empêche les longs libellés/noms de déborder des cartes et cellules */
+.carte {
+    overflow-wrap: break-word;
+}
+td,
+th {
+    overflow-wrap: anywhere;
+}
+.carte table {
+    table-layout: auto;
 }
 
 /* Cibles tactiles ≥ 48 px */
