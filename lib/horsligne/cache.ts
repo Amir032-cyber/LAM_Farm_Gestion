@@ -11,7 +11,7 @@ let dbPromise: Promise<IDBPDatabase> | null = null;
 
 function db() {
     if (!dbPromise) {
-        dbPromise = openDB("lam-ferme", 1, {
+        dbPromise = openDB("lam-ferme", 2, {
             upgrade(d) {
                 if (!d.objectStoreNames.contains("outbox")) {
                     const store = d.createObjectStore("outbox", {
@@ -22,6 +22,13 @@ function db() {
                 }
                 if (!d.objectStoreNames.contains("cache")) {
                     d.createObjectStore("cache");
+                }
+                if (!d.objectStoreNames.contains("miroir")) {
+                    const m = d.createObjectStore("miroir", {
+                        keyPath: "cle",
+                    });
+                    m.createIndex("table", "table");
+                    m.createIndex("farm", "farmId");
                 }
             },
         });

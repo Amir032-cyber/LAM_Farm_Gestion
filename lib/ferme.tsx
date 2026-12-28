@@ -11,6 +11,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { urlAvatar } from "@/lib/avatar";
 import { cacheEcrire, cacheLire } from "@/lib/horsligne/cache";
+import { synchroniserMirome } from "@/lib/horsligne/miroir";
 import type { User } from "@supabase/supabase-js";
 import type {
     ContactEquipe,
@@ -169,6 +170,9 @@ export function FermeProvider({ children }: { children: ReactNode }) {
             annuaire: contacts,
             avatarUrl: avatar,
         });
+        // Synchronise le miroir local (base IndexedDB) pour une
+        // utilisation réellement autonome hors-ligne.
+        if (f) void synchroniserMirome(f.id);
         setChargement(false);
     }, [supabase]);
 

@@ -15,7 +15,10 @@ export type TypeOperation =
     | "payment"
     | "expense"
     | "health_event"
-    | "batch";
+    | "batch"
+    | "tool_purchase"
+    | "product_upsert"
+    | "feed_upsert";
 
 export interface Operation {
     id: string;
@@ -32,7 +35,7 @@ let dbPromise: Promise<IDBPDatabase> | null = null;
 
 function db() {
     if (!dbPromise) {
-        dbPromise = openDB("lam-ferme", 1, {
+        dbPromise = openDB("lam-ferme", 2, {
             upgrade(d) {
                 if (!d.objectStoreNames.contains("outbox")) {
                     const store = d.createObjectStore("outbox", {
@@ -43,6 +46,13 @@ function db() {
                 }
                 if (!d.objectStoreNames.contains("cache")) {
                     d.createObjectStore("cache");
+                }
+                if (!d.objectStoreNames.contains("miroir")) {
+                    const m = d.createObjectStore("miroir", {
+                        keyPath: "cle",
+                    });
+                    m.createIndex("table", "table");
+                    m.createIndex("farm", "farmId");
                 }
             },
         });
@@ -304,6 +314,47 @@ async function executerOperation(
                 p_supplier: supplierId,
                 p_method: p.payment_method ?? "especes",
             });
+        }
+        case "tool_purchase":
+            return supabase.rpc("record_tool_purchase", {
+                p_op: op.id,
+                p_farm: op.farmId,
+                p_name: p.name,
+                p_quantity: p.quantity,
+                p_unit_price: p.unit_price,
+                p_date: p.date,
+                p_condition: p.condition ?? "neuf",
+                p_useful_months: p.useful_months ?? null,
+                p_supplier: p.supplier_id ?? null,
+                p_paid: p.amount_paid ?? 0,
+                p_method: p.payment_method ?? "especes",
+            });
+        case "product_upsert": {
+            // Produit créé/modifié hors-ligne : upsert par id si présent.
+            const { id, farm_id: _f, ...champs } = p;
+            if (id) {
+                return supabase
+                    .from("products")
+                    .update(champs)
+                    .eq("id", id)
+                    .eq("farm_id", op.farmId);
+            }
+            return supabase
+                .from("products")
+                .insert({ ...champs, farm_id: op.farmId });
+        }
+        case "feed_upsert": {
+            const { id, farm_id: _f2, ...champs2 } = p;
+            if (id) {
+                return supabase
+                    .from("feeds")
+                    .update(champs2)
+                    .eq("id", id)
+                    .eq("farm_id", op.farmId);
+            }
+            return supabase
+                .from("feeds")
+                .insert({ ...champs2, farm_id: op.farmId });
         }
         default:
             return { error: { message: `Type inconnu : ${op.type}` } };

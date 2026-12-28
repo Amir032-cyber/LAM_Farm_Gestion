@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { aujourdHuiISO } from "@/lib/calculs";
 import { envoyerOuFile } from "@/lib/horsligne/db";
+import { miroirLire, TABLES_MIROIR } from "@/lib/horsligne/miroir";
 /** Télécharge une feuille Excel (.xlsx) avec ligne de totaux en formules. */
 function telechargerXLSX(
     nomFichier: string,
@@ -811,6 +812,58 @@ export default function Donnees() {
         }
     }, [ferme, supabase]);
 
+    // ---------- Sauvegarde locale (miroir IndexedDB) ----------
+    const exporterMiroir = useCallback(async () => {
+        if (!ferme) return;
+        setExportErr(null);
+        setExportMsg(null);
+        try {
+            const wb = XLSX.utils.book_new();
+            let total = 0;
+            for (const table of TABLES_MIROIR) {
+                const rows = await miroirLire<Record<string, unknown>>(
+                    table,
+                    ferme.id
+                );
+                total += rows.length;
+                if (rows.length === 0) continue;
+                const cols = [
+                    ...new Set(rows.flatMap((r) => Object.keys(r))),
+                ].sort();
+                const ws = XLSX.utils.aoa_to_sheet([
+                    cols,
+                    ...rows.map((r) =>
+                        cols.map((c) => {
+                            const v = r[c];
+                            return v !== null && typeof v === "object"
+                                ? JSON.stringify(v)
+                                : v;
+                        })
+                    ),
+                ]);
+                ws["!cols"] = cols.map((c) => ({ wch: 16 }));
+                XLSX.utils.book_append_sheet(
+                    wb,
+                    ws,
+                    table.slice(0, 31)
+                );
+            }
+            XLSX.writeFile(
+                wb,
+                `AvicultPro-${ferme.name}-sauvegarde-locale.xlsx`
+            );
+            setExportMsg(
+                total === 0
+                    ? "Le miroir local est vide : ouvrez l'app en ligne une fois pour synchroniser, puis réessayez."
+                    : `Sauvegarde locale exportée : ${total} lignes dans ${wb.SheetNames.length} onglets.`
+            );
+        } catch (e) {
+            setExportErr(
+                e instanceof Error ? e.message : "Export impossible."
+            );
+        }
+    }, [ferme]);
+
     // ---------- Import ----------
     const [classeur, setClasseur] = useState<XLSX.WorkBook | null>(null);
     const [feuille, setFeuille] = useState<string>("");
@@ -1097,6 +1150,13 @@ export default function Donnees() {
                     sont des <b>vraies formules Excel</b> — modifiez une
                     cellule et tout se recalcule.
                 </p>
+                <button
+                    onClick={() => void exporterMiroir()}
+                    className="btn-secondaire mb-3 w-full"
+                    title="Télécharge la copie locale IndexedDB de toutes les données — fonctionne même hors-ligne"
+                >
+                    💾 Sauvegarde locale complète (toutes les tables, hors-ligne)
+                </button>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                     {(
                         [

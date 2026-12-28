@@ -7,6 +7,7 @@ import { useFerme } from "@/lib/ferme";
 import { formatDate } from "@/lib/calculs";
 import { urlAvatar } from "@/lib/avatar";
 import SignaturePad from "@/components/SignaturePad";
+import { envoyerOuFile } from "@/lib/horsligne/db";
 import type { Membre, ProduitVente, RoleMembre } from "@/lib/types";
 
 const ROLES: { value: RoleMembre; label: string }[] = [
@@ -75,16 +76,33 @@ export default function Parametres() {
                 .replace(/[^a-z0-9]+/g, "_")
                 .replace(/^_+|_+$/g, "")
                 .slice(0, 50) || "produit";
-        const { error } = await supabase.from("products").insert({
-            farm_id: ferme.id,
+        const {
+            data: { session },
+        } = await supabase.auth.getSession();
+        const user = session?.user ?? null;
+        if (!user) {
+            setErreur("Session expirée, reconnectez-vous.");
+            return;
+        }
+        const champs = {
             slug: `${slug}_${Date.now().toString(36)}`,
             label: produitForm.label.trim(),
             unit_label: produitForm.unit_label.trim() || "unité",
             kind: produitForm.kind,
             default_price: Number(produitForm.default_price) || 0,
             sort_order: produits.length + 1,
+        };
+        const r = await envoyerOuFile({
+            userId: user.id,
+            farmId: ferme.id,
+            type: "product_upsert",
+            payload: champs,
+            enLigne: () => supabase.from("products").insert({
+                farm_id: ferme.id,
+                ...champs,
+            }),
         });
-        if (error) setErreur(error.message);
+        if (r.statut === "erreur") setErreur(r.erreur ?? "Erreur");
         else {
             setProduitForm({
                 label: "",
@@ -101,18 +119,42 @@ export default function Parametres() {
         if (v === undefined) return;
         const prix = Number(v);
         if (!Number.isFinite(prix) || prix < 0) return;
-        await supabase
-            .from("products")
-            .update({ default_price: prix })
-            .eq("id", p.id);
+        const {
+            data: { session },
+        } = await supabase.auth.getSession();
+        const user = session?.user;
+        if (!user) return;
+        await envoyerOuFile({
+            userId: user.id,
+            farmId: p.farm_id,
+            type: "product_upsert",
+            payload: { id: p.id, default_price: prix },
+            enLigne: () =>
+                supabase
+                    .from("products")
+                    .update({ default_price: prix })
+                    .eq("id", p.id),
+        });
         void chargerProduits();
     }
 
     async function basculerActif(p: ProduitVente) {
-        await supabase
-            .from("products")
-            .update({ active: !p.active })
-            .eq("id", p.id);
+        const {
+            data: { session },
+        } = await supabase.auth.getSession();
+        const user = session?.user;
+        if (!user) return;
+        await envoyerOuFile({
+            userId: user.id,
+            farmId: p.farm_id,
+            type: "product_upsert",
+            payload: { id: p.id, active: !p.active },
+            enLigne: () =>
+                supabase
+                    .from("products")
+                    .update({ active: !p.active })
+                    .eq("id", p.id),
+        });
         void chargerProduits();
     }
 

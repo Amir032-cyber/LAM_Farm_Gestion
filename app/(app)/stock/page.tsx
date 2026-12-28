@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { formatKg, formatMontant, aujourdHuiISO } from "@/lib/calculs";
-import { enqueue } from "@/lib/horsligne/db";
+import { envoyerOuFile, enqueue } from "@/lib/horsligne/db";
 import { avecCache } from "@/lib/horsligne/cache";
 import type { Aliment, Outil, StockVue, Fournisseur } from "@/lib/types";
 
@@ -253,20 +253,45 @@ export default function Stock() {
             setErreur("Motif obligatoire pour une perte.");
             return;
         }
-        const { error } = await supabase.rpc("record_stock_movement", {
-            p_op: crypto.randomUUID(),
-            p_farm: ferme.id,
-            p_feed: mvt.feed_id,
-            p_date: mvt.date,
-            p_kind: mvt.kind,
-            p_kg: Number(mvt.quantity_kg),
-            p_reason: mvt.reason || null,
-        });
-        if (error) {
-            setErreur(error.message);
+        const {
+            data: { session },
+        } = await supabase.auth.getSession();
+        const user = session?.user ?? null;
+        if (!user) {
+            setErreur("Session expirée, reconnectez-vous.");
             return;
         }
-        setMsg("Mouvement enregistré.");
+        const r = await envoyerOuFile({
+            userId: user.id,
+            farmId: ferme.id,
+            type: "stock_movement",
+            payload: {
+                feed_id: mvt.feed_id,
+                date: mvt.date,
+                kind: mvt.kind,
+                quantity_kg: Number(mvt.quantity_kg),
+                reason: mvt.reason || null,
+            },
+            enLigne: () =>
+                supabase.rpc("record_stock_movement", {
+                    p_op: crypto.randomUUID(),
+                    p_farm: ferme.id,
+                    p_feed: mvt.feed_id,
+                    p_date: mvt.date,
+                    p_kind: mvt.kind,
+                    p_kg: Number(mvt.quantity_kg),
+                    p_reason: mvt.reason || null,
+                }),
+        });
+        if (r.statut === "erreur") {
+            setErreur(r.erreur ?? "Enregistrement impossible.");
+            return;
+        }
+        setMsg(
+            r.statut === "file"
+                ? "Hors ligne : mouvement gardé, sera envoyé automatiquement."
+                : "Mouvement enregistré."
+        );
         setMvt((m) => ({ ...m, quantity_kg: "", reason: "" }));
         void charger();
     }
@@ -288,26 +313,58 @@ export default function Stock() {
             setErreur("Le montant payé dépasse le total.");
             return;
         }
-        const { error } = await supabase.rpc("record_tool_purchase", {
-            p_op: crypto.randomUUID(),
-            p_farm: ferme.id,
-            p_name: outil.name.trim(),
-            p_quantity: qte,
-            p_unit_price: prix,
-            p_date: outil.date,
-            p_condition: outil.condition,
-            p_useful_months: outil.useful_months
-                ? Number(outil.useful_months)
-                : null,
-            p_supplier: null,
-            p_paid: paye,
-            p_method: outil.payment_method,
-        });
-        if (error) {
-            setErreur(error.message);
+        const {
+            data: { session: sessO },
+        } = await supabase.auth.getSession();
+        const userO = sessO?.user ?? null;
+        if (!userO) {
+            setErreur("Session expirée, reconnectez-vous.");
             return;
         }
-        setMsg("Matériel enregistré : écriture comptable créée.");
+        const opId = crypto.randomUUID();
+        const r = await envoyerOuFile({
+            userId: userO.id,
+            farmId: ferme.id,
+            type: "tool_purchase",
+            opId,
+            payload: {
+                name: outil.name.trim(),
+                quantity: qte,
+                unit_price: prix,
+                date: outil.date,
+                condition: outil.condition,
+                useful_months: outil.useful_months
+                    ? Number(outil.useful_months)
+                    : null,
+                amount_paid: paye,
+                payment_method: outil.payment_method,
+            },
+            enLigne: () =>
+                supabase.rpc("record_tool_purchase", {
+                    p_op: opId,
+                    p_farm: ferme.id,
+                    p_name: outil.name.trim(),
+                    p_quantity: qte,
+                    p_unit_price: prix,
+                    p_date: outil.date,
+                    p_condition: outil.condition,
+                    p_useful_months: outil.useful_months
+                        ? Number(outil.useful_months)
+                        : null,
+                    p_supplier: null,
+                    p_paid: paye,
+                    p_method: outil.payment_method,
+                }),
+        });
+        if (r.statut === "erreur") {
+            setErreur(r.erreur ?? "Enregistrement impossible.");
+            return;
+        }
+        setMsg(
+            r.statut === "file"
+                ? "Hors ligne : matériel gardé, sera envoyé automatiquement."
+                : "Matériel enregistré : écriture comptable créée."
+        );
         setOutil((o) => ({ ...o, name: "", unit_price: "", amount_paid: "" }));
         void charger();
     }
