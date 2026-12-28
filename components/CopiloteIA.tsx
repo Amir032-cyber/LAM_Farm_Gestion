@@ -12,6 +12,29 @@ import {
     X,
 } from "lucide-react";
 import { useFerme } from "@/lib/ferme";
+import { createClient } from "@/lib/supabase/client";
+
+interface Recu {
+    transaction: string;
+    date: string;
+    customer_name: string;
+    payment_method: string;
+    note: string;
+    total: number;
+    items: {
+        label: string;
+        quantity: number;
+        unit_price: number;
+        total: number;
+    }[];
+    farm: {
+        name?: string;
+        phone?: string;
+        address?: string;
+        rc_number?: string;
+        signature_path?: string;
+    };
+}
 
 interface Proposition {
     id: string;
@@ -24,6 +47,7 @@ interface Message {
     contenu: string;
     image?: string;
     proposition?: Proposition;
+    recu?: Recu;
     heure: string;
 }
 
@@ -91,6 +115,7 @@ export default function CopiloteIA() {
     ]);
     const [envoi, setEnvoi] = useState(false);
     const { ferme } = useFerme();
+    const supabase = createClient();
 
     // Défiler en bas à chaque nouveau message
     useEffect(() => {
@@ -204,11 +229,23 @@ export default function CopiloteIA() {
                 type?: string;
                 proposal_id?: string;
                 apercu?: string;
+                receipt?: Recu;
                 error?: { message?: string } | string;
             } | null;
 
             const proposalId = data?.proposal_id;
-            if (data?.type === "proposal" && proposalId) {
+            if (data?.type === "receipt" && data.receipt) {
+                setMessages((m) => [
+                    ...m,
+                    {
+                        role: "assistant",
+                        contenu:
+                            "Voici votre reçu — appuyez sur « Imprimer » pour l'obtenir en version papier ou PDF.",
+                        recu: data.receipt,
+                        heure: maintenant(),
+                    },
+                ]);
+            } else if (data?.type === "proposal" && proposalId) {
                 setMessages((m) => [
                     ...m,
                     {
@@ -329,6 +366,89 @@ export default function CopiloteIA() {
         }
     }
 
+    function echapper(s: string) {
+        return s
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+    }
+
+    const METHODES_RECU: Record<string, string> = {
+        especes: "Espèces",
+        mobile_money: "Mobile money",
+        virement: "Virement",
+        cheque: "Chèque",
+        autre: "Autre",
+    };
+
+    async function imprimerRecu(r: Recu) {
+        let signatureUrl = "";
+        if (r.farm.signature_path) {
+            const { data } = await supabase.storage
+                .from("signatures")
+                .createSignedUrl(r.farm.signature_path, 3600);
+            signatureUrl = data?.signedUrl ?? "";
+        }
+        const fmt = (n: number) =>
+            `${Math.round(n).toLocaleString("fr-FR")} FCFA`;
+        const lignes = r.items
+            .map(
+                (it) => `<tr>
+      <td>${echapper(it.label)}</td>
+      <td class="droite">${it.quantity}</td>
+      <td class="droite">${fmt(it.unit_price)}</td>
+      <td class="droite">${fmt(it.total)}</td>
+    </tr>`
+            )
+            .join("");
+        const html = `<!doctype html><html><head><meta charset="utf-8">
+<title>Reçu ${r.transaction}</title>
+<style>
+  body{font-family:Georgia,serif;max-width:80mm;margin:0 auto;padding:16px;color:#1a1a1a}
+  .entete{text-align:center;border-bottom:3px double #1d4a38;padding-bottom:10px}
+  h1{font-size:20px;margin:0;color:#1d4a38}
+  .sous{font-size:12px;color:#555}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13px}
+  td,th{padding:6px 4px;border-bottom:1px solid #ddd;text-align:left}
+  .droite{text-align:right}
+  .total{font-size:17px;font-weight:bold}
+  .signature{margin-top:24px;display:flex;justify-content:flex-end}
+  .signature img{height:56px}
+  .pied{text-align:center;font-size:11px;color:#777;margin-top:18px}
+  @media print{body{padding:0}}
+</style></head><body>
+<div class="entete">
+  <h1>${echapper(r.farm.name ?? "")}</h1>
+  ${r.farm.address ? `<div class="sous">${echapper(r.farm.address)}</div>` : ""}
+  ${r.farm.phone ? `<div class="sous">Tél : ${echapper(r.farm.phone)}</div>` : ""}
+  ${r.farm.rc_number ? `<div class="sous">RC : ${echapper(r.farm.rc_number)}</div>` : ""}
+</div>
+<h2 style="text-align:center;font-size:15px;letter-spacing:2px">REÇU</h2>
+<table>
+  <tr><td>N° transaction</td><td class="droite"><b>${r.transaction}</b></td></tr>
+  <tr><td>Date</td><td class="droite">${new Date(r.date).toLocaleDateString("fr-FR")}</td></tr>
+  <tr><td>Client</td><td class="droite">${echapper(r.customer_name || "Comptant")}</td></tr>
+  <tr><td>Paiement</td><td class="droite">${METHODES_RECU[r.payment_method] ?? r.payment_method}</td></tr>
+  ${r.note ? `<tr><td>Note</td><td class="droite">${echapper(r.note)}</td></tr>` : ""}
+</table>
+<table>
+  <tr><th>Désignation</th><th class="droite">Qté</th><th class="droite">P.U.</th><th class="droite">Total</th></tr>
+  ${lignes}
+</table>
+<table>
+  <tr><td>Total</td><td class="droite total">${fmt(r.total)}</td></tr>
+</table>
+${signatureUrl ? `<div class="signature"><img src="${signatureUrl}" alt="Signature"></div>` : ""}
+<div class="pied">Reçu généré par Avicult IA — ${new Date().toLocaleString("fr-FR")}</div>
+<script>window.onload=()=>window.print()</script>
+</body></html>`;
+        const w = window.open("", "_blank", "width=420,height=640");
+        if (!w) return;
+        w.document.write(html);
+        w.document.close();
+    }
+
     function effacerConversation() {
         setMessages([
             {
@@ -442,6 +562,32 @@ export default function CopiloteIA() {
                                     >
                                         {m.heure}
                                     </span>
+                                    {m.recu && (
+                                        <span className="mt-2 block rounded-xl bg-slate-50 p-2.5 ring-1 ring-slate-200">
+                                            <span className="mb-1 flex items-center justify-between text-xs font-bold text-slate-700">
+                                                <span>🧾 {m.recu.transaction}</span>
+                                                <span>
+                                                    {Math.round(m.recu.total).toLocaleString("fr-FR")}{" "}
+                                                    FCFA
+                                                </span>
+                                            </span>
+                                            <span className="block text-[11px] text-slate-500">
+                                                {m.recu.items.length} ligne(s)
+                                                {m.recu.customer_name
+                                                    ? ` · ${m.recu.customer_name}`
+                                                    : ""}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    void imprimerRecu(m.recu!)
+                                                }
+                                                className="mt-2 w-full rounded-lg bg-green-700 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-green-600"
+                                            >
+                                                🖨 Imprimer le reçu
+                                            </button>
+                                        </span>
+                                    )}
                                     {m.proposition &&
                                         m.proposition.etat === "en_attente" && (
                                             <span className="mt-2 flex gap-2">

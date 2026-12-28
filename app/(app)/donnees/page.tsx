@@ -418,6 +418,360 @@ export default function Donnees() {
         [ferme, supabase]
     );
 
+    // ---------- Classeur Excel complet (multi-feuilles + formules) ----------
+    const exporterClasseur = useCallback(async () => {
+        if (!ferme) return;
+        setExportErr(null);
+        setExportMsg(null);
+        setProgression("Préparation du classeur Excel…");
+        try {
+            const [{ data: journal }, { data: ventes }, { data: paiements }, { data: logs }, { data: stock }, { data: sante }, { data: bandes }] =
+                await Promise.all([
+                    supabase
+                        .from("v_journal_balance")
+                        .select("*")
+                        .eq("farm_id", ferme.id)
+                        .order("entry_date", { ascending: false })
+                        .limit(5000),
+                    supabase
+                        .from("sales")
+                        .select("*")
+                        .eq("farm_id", ferme.id)
+                        .is("cancelled_at", null)
+                        .order("sale_date", { ascending: false })
+                        .limit(5000),
+                    supabase
+                        .from("payments")
+                        .select("sale_id, amount")
+                        .eq("farm_id", ferme.id),
+                    supabase
+                        .from("daily_logs")
+                        .select("*")
+                        .eq("farm_id", ferme.id)
+                        .order("log_date", { ascending: false })
+                        .limit(5000),
+                    supabase
+                        .from("v_feed_stock")
+                        .select("*")
+                        .eq("farm_id", ferme.id),
+                    supabase
+                        .from("health_logs")
+                        .select("*")
+                        .eq("farm_id", ferme.id)
+                        .order("done_at", { ascending: false })
+                        .limit(5000),
+                    supabase
+                        .from("batches")
+                        .select("id, code")
+                        .eq("farm_id", ferme.id),
+                ]);
+            if (journal === null || ventes === null)
+                throw new Error("Données incomplètes");
+
+            const wb = XLSX.utils.book_new();
+            const codeBande = new Map(
+                (bandes ?? []).map((b) => [b.id as string, b.code as string])
+            );
+            const fmt = "#,##0";
+            const nf = (f: string) => ({ t: "n" as const, f });
+            const payeParVente = new Map<string, number>();
+            for (const p of paiements ?? [])
+                payeParVente.set(
+                    p.sale_id,
+                    (payeParVente.get(p.sale_id) ?? 0) + Number(p.amount)
+                );
+
+            // ----- Feuille Journal (montants signés + total) -----
+            const jr = (journal ?? []) as Record<string, unknown>[];
+            const ja: unknown[][] = [
+                [
+                    "Date",
+                    "Libellé",
+                    "Catégorie",
+                    "Type",
+                    "Montant",
+                    "Signé (+ recette / − dépense)",
+                    "Paiement",
+                    "Bande",
+                ],
+            ];
+            jr.forEach((e, i) => {
+                const r = i + 2;
+                ja.push([
+                    e.entry_date,
+                    e.label,
+                    e.category,
+                    e.direction === "recette" ? "Recette" : "Dépense",
+                    { t: "n", v: Number(e.amount), z: fmt },
+                    nf(`IF(D${r}="Recette",E${r},-E${r})`),
+                    e.payment_method,
+                    e.batch_id
+                        ? (codeBande.get(e.batch_id as string) ?? "")
+                        : "",
+                ]);
+            });
+            const jLast = jr.length + 1;
+            ja.push([
+                "",
+                "",
+                "",
+                "",
+                "",
+                { t: "n", f: `SUM(F2:F${jLast})`, z: fmt },
+                "",
+                "",
+            ]);
+            const wj = XLSX.utils.aoa_to_sheet(ja);
+            wj["!cols"] = [
+                { wch: 11 },
+                { wch: 34 },
+                { wch: 18 },
+                { wch: 9 },
+                { wch: 12 },
+                { wch: 22 },
+                { wch: 14 },
+                { wch: 8 },
+            ];
+            XLSX.utils.book_append_sheet(wb, wj, "Journal");
+
+            // ----- Feuille Ventes (total = qté × PU, reste = total − payé) -----
+            const vr = (ventes ?? []) as Record<string, unknown>[];
+            const va: unknown[][] = [
+                [
+                    "Date",
+                    "Produit",
+                    "Quantité",
+                    "Prix unitaire",
+                    "Total",
+                    "Encaissé",
+                    "Reste dû",
+                    "Client",
+                ],
+            ];
+            vr.forEach((x, i) => {
+                const r = i + 2;
+                const paye = payeParVente.get(x.id as string) ?? 0;
+                va.push([
+                    x.sale_date,
+                    x.product,
+                    Number(x.quantity),
+                    { t: "n", v: Number(x.unit_price), z: fmt },
+                    nf(`C${r}*D${r}`),
+                    { t: "n", v: paye, z: fmt },
+                    nf(`E${r}-F${r}`),
+                    x.customer_id ?? "",
+                ]);
+            });
+            const vLast = vr.length + 1;
+            va.push([
+                "",
+                `=${vr.length} ventes`,
+                "",
+                "",
+                { t: "n", f: `SUM(E2:E${vLast})`, z: fmt },
+                { t: "n", f: `SUM(F2:F${vLast})`, z: fmt },
+                { t: "n", f: `SUM(G2:G${vLast})`, z: fmt },
+                "",
+            ]);
+            const wv = XLSX.utils.aoa_to_sheet(va);
+            wv["!cols"] = [
+                { wch: 11 },
+                { wch: 22 },
+                { wch: 9 },
+                { wch: 12 },
+                { wch: 12 },
+                { wch: 12 },
+                { wch: 12 },
+                { wch: 22 },
+            ];
+            XLSX.utils.book_append_sheet(wb, wv, "Ventes");
+
+            // ----- Feuille Registre (morts total calculé) -----
+            const lr = (logs ?? []) as Record<string, unknown>[];
+            const la: unknown[][] = [
+                [
+                    "Date",
+                    "Bande",
+                    "Morts matin",
+                    "Morts soir",
+                    "Morts total",
+                    "Aliment (kg)",
+                    "Eau (L)",
+                    "Œufs collectés",
+                    "Œufs cassés",
+                    "Taux de ponte %",
+                    "Note",
+                ],
+            ];
+            lr.forEach((l, i) => {
+                const r = i + 2;
+                la.push([
+                    l.log_date,
+                    codeBande.get(l.batch_id as string) ?? "",
+                    Number(l.dead_morning ?? 0),
+                    Number(l.dead_evening ?? 0),
+                    nf(`C${r}+D${r}`),
+                    Number(l.feed_kg ?? 0),
+                    Number(l.water_l ?? 0),
+                    Number(l.eggs_collected ?? 0),
+                    Number(l.eggs_broken ?? 0),
+                    Number(l.laying_rate ?? 0),
+                    l.note ?? "",
+                ]);
+            });
+            const lLast = lr.length + 1;
+            la.push([
+                "",
+                "TOTAL",
+                { t: "n", f: `SUM(C2:C${lLast})`, z: "0" },
+                { t: "n", f: `SUM(D2:D${lLast})`, z: "0" },
+                { t: "n", f: `SUM(E2:E${lLast})`, z: "0" },
+                { t: "n", f: `SUM(F2:F${lLast})`, z: "0" },
+                { t: "n", f: `SUM(G2:G${lLast})`, z: "0" },
+                { t: "n", f: `SUM(H2:H${lLast})`, z: "0" },
+                { t: "n", f: `SUM(I2:I${lLast})`, z: "0" },
+                "",
+                "",
+            ]);
+            const wl = XLSX.utils.aoa_to_sheet(la);
+            wl["!cols"] = [
+                { wch: 11 },
+                { wch: 8 },
+                { wch: 11 },
+                { wch: 11 },
+                { wch: 11 },
+                { wch: 11 },
+                { wch: 8 },
+                { wch: 13 },
+                { wch: 11 },
+                { wch: 13 },
+                { wch: 30 },
+            ];
+            XLSX.utils.book_append_sheet(wb, wl, "Registre");
+
+            // ----- Feuille Stock (jours restants = stock / sac) -----
+            const sr = (stock ?? []) as Record<string, unknown>[];
+            const sa: unknown[][] = [
+                ["Aliment", "Stock (kg)", "Sac (kg)", "Jours restants"],
+            ];
+            sr.forEach((s, i) => {
+                const r = i + 2;
+                sa.push([
+                    s.name,
+                    { t: "n", v: Number(s.stock_kg), z: "0.0" },
+                    { t: "n", v: Number(s.bag_weight_kg), z: "0.0" },
+                    nf(`IF(C${r}>0,B${r}/C${r},"")`),
+                ]);
+            });
+            const ws = XLSX.utils.aoa_to_sheet(sa);
+            ws["!cols"] = [{ wch: 26 }, { wch: 11 }, { wch: 10 }, { wch: 14 }];
+            XLSX.utils.book_append_sheet(wb, ws, "Stock");
+
+            // ----- Feuille Santé -----
+            const ha: unknown[][] = [
+                [
+                    "Date",
+                    "Type",
+                    "Produit",
+                    "Lot",
+                    "Quantité",
+                    "Retrait jusqu'au",
+                    "Coût",
+                    "Bande",
+                    "Notes",
+                ],
+            ];
+            for (const h of (sante ?? []) as Record<string, unknown>[])
+                ha.push([
+                    h.done_at,
+                    h.kind,
+                    h.product,
+                    h.lot_number,
+                    h.quantity,
+                    h.withdrawal_until,
+                    { t: "n", v: Number(h.cost ?? 0), z: fmt },
+                    codeBande.get(h.batch_id as string) ?? "",
+                    h.notes,
+                ]);
+            const wh = XLSX.utils.aoa_to_sheet(ha);
+            wh["!cols"] = [
+                { wch: 11 },
+                { wch: 12 },
+                { wch: 22 },
+                { wch: 10 },
+                { wch: 10 },
+                { wch: 16 },
+                { wch: 10 },
+                { wch: 8 },
+                { wch: 30 },
+            ];
+            XLSX.utils.book_append_sheet(wb, wh, "Santé");
+
+            // ----- Feuille Synthèse (renvoie vers les autres feuilles) -----
+            const sa2: unknown[][] = [
+                ["AVICULTPRO — SYNTHÈSE", ""],
+                [],
+                ["Indicateur", "Valeur"],
+                [
+                    "Recettes totales (FCFA)",
+                    { t: "n", f: `SUM(Journal!F2:F${jLast})`, z: fmt },
+                ],
+                [
+                    "Dépenses totales (FCFA)",
+                    {
+                        t: "n",
+                        f: `-SUMIF(Journal!D2:D${jLast},"Dépense",Journal!E2:E${jLast})`,
+                        z: fmt,
+                    },
+                ],
+                [
+                    "Solde du journal (FCFA)",
+                    { t: "n", f: `SUM(Journal!F2:F${jLast})`, z: fmt },
+                ],
+                [
+                    "Chiffre d'affaires ventes (FCFA)",
+                    { t: "n", f: `SUM(Ventes!E2:E${vLast})`, z: fmt },
+                ],
+                [
+                    "Encaissé sur ventes (FCFA)",
+                    { t: "n", f: `SUM(Ventes!F2:F${vLast})`, z: fmt },
+                ],
+                [
+                    "Reste dû clients (FCFA)",
+                    { t: "n", f: `SUM(Ventes!G2:G${vLast})`, z: fmt },
+                ],
+                [
+                    "Œufs collectés",
+                    { t: "n", f: `SUM(Registre!H2:H${lLast})`, z: "0" },
+                ],
+                [
+                    "Morts enregistrés",
+                    { t: "n", f: `SUM(Registre!E2:E${lLast})`, z: "0" },
+                ],
+                [
+                    "Aliment distribué (kg)",
+                    { t: "n", f: `SUM(Registre!F2:F${lLast})`, z: "0.0" },
+                ],
+            ];
+            const wy = XLSX.utils.aoa_to_sheet(sa2);
+            wy["!cols"] = [{ wch: 34 }, { wch: 18 }];
+            XLSX.utils.book_append_sheet(wb, wy, "Synthèse");
+
+            XLSX.writeFile(wb, `AvicultPro-${ferme.name}-classeur.xlsx`);
+            setExportMsg(
+                "Classeur Excel téléchargé : onglets Journal, Ventes, Registre, Stock, Santé et Synthèse avec formules."
+            );
+        } catch (e) {
+            setExportErr(
+                e instanceof Error
+                    ? e.message
+                    : "Export impossible. Vérifiez la connexion."
+            );
+        } finally {
+            setProgression(null);
+        }
+    }, [ferme, supabase]);
+
     // ---------- Import ----------
     const [classeur, setClasseur] = useState<XLSX.WorkBook | null>(null);
     const [feuille, setFeuille] = useState<string>("");
@@ -692,6 +1046,18 @@ export default function Donnees() {
             {/* ---------- EXPORT ---------- */}
             <section className="carte">
                 <h2 className="mb-2 font-bold">Exporter vers Excel</h2>
+                <button
+                    onClick={() => void exporterClasseur()}
+                    className="btn-primaire mb-3 w-full"
+                >
+                    ⬇ Classeur Excel complet — 6 onglets avec formules
+                </button>
+                <p className="mb-2 text-xs text-slate-500">
+                    Le classeur contient Journal, Ventes, Registre, Stock,
+                    Santé et une Synthèse : les totaux, soldes et restes dus
+                    sont des <b>vraies formules Excel</b> — modifiez une
+                    cellule et tout se recalcule.
+                </p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                     {(
                         [
