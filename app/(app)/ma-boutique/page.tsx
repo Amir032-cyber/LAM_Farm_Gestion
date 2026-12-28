@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ExternalLink, ImagePlus } from "lucide-react";
+import { ExternalLink, ImagePlus, Link2, MessageCircle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { useFerme } from "@/lib/ferme";
 import { urlShopMedia } from "@/lib/avatar";
@@ -268,13 +268,74 @@ export default function BoutiqueAdmin() {
     }
 
     // ---------- Commandes ----------
+    async function ajusterStockCommande(
+        c: CommandeBoutique,
+        sens: 1 | -1
+    ) {
+        // sens +1 : remettre le stock (annulation) ; -1 : re-décompter (réouverture)
+        for (const l of lignes[c.id] ?? []) {
+            if (!l.item_id) continue;
+            const { data: it } = await supabase
+                .from("shop_items")
+                .select("id, stock_qty")
+                .eq("id", l.item_id)
+                .maybeSingle();
+            if (!it || it.stock_qty === null) continue;
+            const nouveau = Math.max(
+                0,
+                Number(it.stock_qty) + sens * Number(l.quantity)
+            );
+            await supabase
+                .from("shop_items")
+                .update({ stock_qty: nouveau })
+                .eq("id", l.item_id);
+        }
+    }
+
     async function changerStatut(c: CommandeBoutique, statut: StatutCommande) {
         const { error } = await supabase
             .from("shop_orders")
             .update({ status: statut, updated_at: new Date().toISOString() })
             .eq("id", c.id);
-        if (error) setErreur(error.message);
-        else await charger();
+        if (error) {
+            setErreur(error.message);
+            return;
+        }
+        // Le stock est décompté à la commande : on l'ajuste selon le statut.
+        if (statut === "annulee" && c.status !== "annulee") {
+            await ajusterStockCommande(c, 1);
+        } else if (c.status === "annulee" && statut !== "annulee") {
+            await ajusterStockCommande(c, -1);
+        }
+        await charger();
+    }
+
+    // ---------- Partage ----------
+    const [lienCopie, setLienCopie] = useState(false);
+    const lienBoutique =
+        typeof window !== "undefined"
+            ? `${window.location.origin}/boutique`
+            : "/boutique";
+
+    async function copierLien() {
+        try {
+            await navigator.clipboard.writeText(lienBoutique);
+            setLienCopie(true);
+            setTimeout(() => setLienCopie(false), 2500);
+        } catch {
+            window.prompt("Copiez ce lien :", lienBoutique);
+        }
+    }
+
+    function partagerWhatsApp() {
+        const texte = encodeURIComponent(
+            `Découvrez nos produits frais chez ${shop?.name ?? "nous"} : ${lienBoutique}`
+        );
+        window.open(
+            `https://wa.me/?text=${texte}`,
+            "_blank",
+            "noopener"
+        );
     }
 
     if (!ferme || chargement) return null;
@@ -288,6 +349,18 @@ export default function BoutiqueAdmin() {
 
     const formatPrix = (n: number) =>
         `${Math.round(n).toLocaleString("fr-FR")} ${shop?.currency ?? "FCFA"}`;
+
+    // Statistiques rapides
+    const commandesEnAttente = commandes.filter(
+        (c) => c.status === "nouvelle" || c.status === "confirmee"
+    ).length;
+    const caMois = commandes
+        .filter(
+            (c) =>
+                c.status !== "annulee" &&
+                new Date(c.created_at).getMonth() === new Date().getMonth()
+        )
+        .reduce((s, c) => s + Number(c.total), 0);
 
     return (
         <div className="flex flex-col gap-4">
@@ -304,6 +377,53 @@ export default function BoutiqueAdmin() {
                     </a>
                 )}
             </div>
+
+            {/* Partage de la boutique */}
+            {shop?.status === "active" && (
+                <div className="rounded-2xl bg-gradient-to-r from-green-600 to-emerald-500 p-4 text-white">
+                    <p className="text-xs font-semibold uppercase tracking-wide opacity-80">
+                        Votre lien boutique
+                    </p>
+                    <p className="mt-1 truncate font-mono text-sm">{lienBoutique}</p>
+                    <p className="mt-1 text-xs opacity-80">
+                        Partagez ce lien avec vos clients (WhatsApp, SMS, Facebook…).
+                    </p>
+                    <div className="mt-3 flex gap-2">
+                        <button
+                            onClick={() => void copierLien()}
+                            className="flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-white/15 px-3 text-sm font-semibold backdrop-blur transition hover:bg-white/25"
+                        >
+                            <Link2 size={15} />
+                            {lienCopie ? "Copié !" : "Copier le lien"}
+                        </button>
+                        <button
+                            onClick={partagerWhatsApp}
+                            className="flex min-h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-white/15 px-3 text-sm font-semibold backdrop-blur transition hover:bg-white/25"
+                        >
+                            <MessageCircle size={15} />
+                            Partager WhatsApp
+                        </button>
+                    </div>
+                    <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                        <div className="rounded-xl bg-white/10 py-2">
+                            <p className="text-lg font-bold">
+                                {articles.filter((a) => a.active).length}
+                            </p>
+                            <p className="text-[10px] uppercase opacity-80">Articles</p>
+                        </div>
+                        <div className="rounded-xl bg-white/10 py-2">
+                            <p className="text-lg font-bold">{commandesEnAttente}</p>
+                            <p className="text-[10px] uppercase opacity-80">À traiter</p>
+                        </div>
+                        <div className="rounded-xl bg-white/10 py-2">
+                            <p className="text-lg font-bold">
+                                {formatPrix(caMois).replace(` ${shop?.currency ?? "FCFA"}`, "")}
+                            </p>
+                            <p className="text-[10px] uppercase opacity-80">CA du mois</p>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Onglets */}
             <div className="flex gap-1 rounded-xl bg-slate-100 p-1">

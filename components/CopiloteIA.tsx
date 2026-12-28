@@ -1,11 +1,14 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
     BadgeCheck,
     Bot,
     ImagePlus,
+    Mic,
     Send,
+    Sparkles,
+    Trash2,
     X,
 } from "lucide-react";
 import { useFerme } from "@/lib/ferme";
@@ -21,6 +24,21 @@ interface Message {
     contenu: string;
     image?: string;
     proposition?: Proposition;
+    heure: string;
+}
+
+const SUGGESTIONS = [
+    "Bilan du jour",
+    "Quel est mon stock d'aliment ?",
+    "Vends 2 plateaux d'œufs à 2600",
+    "Ajoute un article « Fientes » à 4000 le sac dans la boutique",
+];
+
+function maintenant(): string {
+    return new Date().toLocaleTimeString("fr-FR", {
+        hour: "2-digit",
+        minute: "2-digit",
+    });
 }
 
 /** Réduit une image à ≤ 1024 px et la convertit en data URL JPEG. */
@@ -37,21 +55,52 @@ async function versDataUrl(fichier: File): Promise<string> {
     return canvas.toDataURL("image/jpeg", 0.82);
 }
 
+type ResultatReconnaissance = {
+    isFinal: boolean;
+    0: { transcript: string };
+};
+type Reconnaissance = {
+    lang: string;
+    interimResults: boolean;
+    continuous: boolean;
+    onresult:
+        | ((e: { results: { length: number; [k: number]: ResultatReconnaissance } }) => void)
+        | null;
+    onend: (() => void) | null;
+    onerror: (() => void) | null;
+    start: () => void;
+    stop: () => void;
+};
+
 export default function CopiloteIA() {
     const [ouvert, setOuvert] = useState(false);
     const [saisie, setSaisie] = useState("");
     const [image, setImage] = useState<string | null>(null);
     const [nomImage, setNomImage] = useState("");
+    const [enregistrement, setEnregistrement] = useState(false);
     const fichierRef = useRef<HTMLInputElement>(null);
+    const zoneRef = useRef<HTMLDivElement>(null);
+    const recoRef = useRef<Reconnaissance | null>(null);
     const [messages, setMessages] = useState<Message[]>([
         {
             role: "assistant",
             contenu:
-                "Bonjour, je suis Avicult IA, votre conseiller avicole. Posez-moi vos questions, joignez une photo (plume, litière, fiche d'œufs, facture…) et demandez un bilan (« bilan de la semaine »). Attention : je ne remplace pas un avis vétérinaire.",
+                "Bonjour 👋 Je suis Avicult IA, votre conseiller avicole. Posez-moi vos questions, joignez une photo ou dictez votre message. Je peux aussi préparer des actions (registre, ventes, stock, boutique…) — vous confirmez avant exécution. En cas de doute sanitaire, appelez un vétérinaire.",
+            heure: maintenant(),
         },
     ]);
     const [envoi, setEnvoi] = useState(false);
     const { ferme } = useFerme();
+
+    // Défiler en bas à chaque nouveau message
+    useEffect(() => {
+        zoneRef.current?.scrollTo({ top: zoneRef.current.scrollHeight });
+    }, [messages, envoi]);
+
+    // Arrêter la dictée si le panneau se ferme
+    useEffect(() => {
+        if (!ouvert) recoRef.current?.stop();
+    }, [ouvert]);
 
     async function choisirImage(f: File | undefined) {
         if (!f || !f.type.startsWith("image/")) return;
@@ -66,13 +115,61 @@ export default function CopiloteIA() {
                     role: "assistant",
                     contenu:
                         "Impossible de lire cette image. Essayez une photo JPG ou PNG.",
+                    heure: maintenant(),
                 },
             ]);
         }
     }
 
-    async function envoyer() {
-        const texte = saisie.trim();
+    function basculerDictée() {
+        const W = window as unknown as {
+            SpeechRecognition?: new () => Reconnaissance;
+            webkitSpeechRecognition?: new () => Reconnaissance;
+        };
+        const Ctor = W.SpeechRecognition ?? W.webkitSpeechRecognition;
+        if (!Ctor) {
+            setMessages((m) => [
+                ...m,
+                {
+                    role: "assistant",
+                    contenu:
+                        "La dictée vocale n'est pas disponible sur ce navigateur. Utilisez Chrome ou le clavier micro du téléphone.",
+                    heure: maintenant(),
+                },
+            ]);
+            return;
+        }
+        if (enregistrement) {
+            recoRef.current?.stop();
+            return;
+        }
+        const reco = new Ctor();
+        reco.lang = "fr-FR";
+        reco.interimResults = true;
+        reco.continuous = false;
+        let final = saisie ? saisie + " " : "";
+        reco.onresult = (e) => {
+            for (let i = 0; i < e.results.length; i++) {
+                const r = e.results[i];
+                if (r.isFinal) final += r[0].transcript + " ";
+            }
+            const dernier = e.results[e.results.length - 1];
+            const inter =
+                dernier && !dernier.isFinal ? dernier[0].transcript : "";
+            setSaisie(final + inter);
+        };
+        reco.onend = () => {
+            setEnregistrement(false);
+            recoRef.current = null;
+        };
+        reco.onerror = () => setEnregistrement(false);
+        recoRef.current = reco;
+        setEnregistrement(true);
+        reco.start();
+    }
+
+    async function envoyer(texteInitial?: string) {
+        const texte = (texteInitial ?? saisie).trim();
         if ((!texte && !image) || envoi || !ferme) return;
         const imageEnvoyee = image;
         setSaisie("");
@@ -84,6 +181,7 @@ export default function CopiloteIA() {
                 role: "user",
                 contenu: texte || "(photo jointe)",
                 image: imageEnvoyee ?? undefined,
+                heure: maintenant(),
             },
         ]);
         setEnvoi(true);
@@ -123,6 +221,7 @@ export default function CopiloteIA() {
                             apercu: data.apercu ?? "",
                             etat: "en_attente",
                         },
+                        heure: maintenant(),
                     },
                 ]);
             } else {
@@ -138,6 +237,7 @@ export default function CopiloteIA() {
                             data?.message ??
                             msgErr ??
                             "Avicult IA n'a pas répondu. Réessayez ou utilisez les écrans.",
+                        heure: maintenant(),
                     },
                 ]);
             }
@@ -148,6 +248,7 @@ export default function CopiloteIA() {
                     role: "assistant",
                     contenu:
                         "Pas de réseau : Avicult IA nécessite une connexion. Vos saisies restent enregistrées localement.",
+                    heure: maintenant(),
                 },
             ]);
         } finally {
@@ -228,6 +329,17 @@ export default function CopiloteIA() {
         }
     }
 
+    function effacerConversation() {
+        setMessages([
+            {
+                role: "assistant",
+                contenu:
+                    "Nouvelle conversation. Comment puis-je vous aider ?",
+                heure: maintenant(),
+            },
+        ]);
+    }
+
     if (!ferme) return null;
 
     return (
@@ -236,102 +348,175 @@ export default function CopiloteIA() {
                 <button
                     onClick={() => setOuvert(true)}
                     aria-label="Ouvrir Avicult IA"
-                    className="fixed bottom-20 right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-green-800 text-white shadow-lg hover:bg-green-900"
+                    className="group fixed bottom-20 right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-green-700 to-emerald-500 text-white shadow-lg shadow-green-900/30 transition hover:scale-105"
                 >
                     <Bot size={26} />
                     <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-white shadow">
                         <BadgeCheck size={16} className="text-amber-500" />
                     </span>
+                    <span className="pointer-events-none absolute right-16 whitespace-nowrap rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white opacity-0 shadow-lg transition group-hover:opacity-100">
+                        Avicult IA
+                    </span>
                 </button>
             )}
 
             {ouvert && (
-                <div className="fixed inset-x-3 bottom-20 top-16 z-40 flex flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-300 sm:inset-x-auto sm:right-4 sm:w-96">
-                    <div className="flex items-center justify-between bg-green-800 px-4 py-3 text-white">
-                        <p className="flex items-center gap-1.5 font-bold">
-                            Avicult IA
-                            <BadgeCheck
-                                size={16}
-                                className="text-amber-300"
-                                aria-label="Assistant vérifié"
-                            />
-                        </p>
-                        <span className="text-[10px] font-medium uppercase tracking-wide text-green-200">
-                            Vérifié
-                        </span>
+                <div className="fixed inset-x-3 bottom-20 top-14 z-40 flex flex-col overflow-hidden rounded-3xl bg-white shadow-2xl ring-1 ring-slate-300 sm:inset-x-auto sm:right-4 sm:w-[26rem] sm:max-w-[calc(100vw-2rem)]">
+                    {/* En-tête */}
+                    <div className="flex items-center gap-3 bg-gradient-to-r from-green-800 via-green-700 to-emerald-600 px-4 py-3 text-white">
+                        <div className="relative">
+                            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 ring-2 ring-white/30">
+                                <Bot size={22} />
+                            </div>
+                            <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-green-800 bg-emerald-400" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                            <p className="flex items-center gap-1.5 font-bold leading-tight">
+                                Avicult IA
+                                <BadgeCheck
+                                    size={15}
+                                    className="text-amber-300"
+                                    aria-label="Assistant vérifié"
+                                />
+                            </p>
+                            <p className="text-[11px] text-green-100">
+                                En ligne · {ferme.name}
+                            </p>
+                        </div>
+                        <button
+                            onClick={effacerConversation}
+                            aria-label="Nouvelle conversation"
+                            title="Nouvelle conversation"
+                            className="rounded-lg p-2 text-green-100 transition hover:bg-white/15 hover:text-white"
+                        >
+                            <Trash2 size={17} />
+                        </button>
                         <button
                             onClick={() => setOuvert(false)}
                             aria-label="Fermer"
-                            className="rounded-lg p-1 hover:bg-green-700"
+                            className="rounded-lg p-2 text-green-100 transition hover:bg-white/15 hover:text-white"
                         >
                             <X size={20} />
                         </button>
                     </div>
-                    <div className="flex-1 space-y-3 overflow-y-auto p-3">
+
+                    {/* Messages */}
+                    <div
+                        ref={zoneRef}
+                        className="flex-1 space-y-3 overflow-y-auto bg-slate-50 px-3 py-4"
+                    >
                         {messages.map((m, i) => (
                             <div
                                 key={i}
-                                className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 text-sm ${
-                                    m.role === "user"
-                                        ? "ml-auto bg-green-800 text-white"
-                                        : "bg-slate-100 text-slate-800"
+                                className={`flex gap-2 ${
+                                    m.role === "user" ? "flex-row-reverse" : ""
                                 }`}
                             >
-                                {m.image && (
-                                    // eslint-disable-next-line @next/next/no-img-element
-                                    <img
-                                        src={m.image}
-                                        alt="Image jointe"
-                                        className="mb-1 max-h-40 rounded-lg"
-                                    />
+                                {m.role === "assistant" && (
+                                    <div className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-green-700 to-emerald-500 text-white">
+                                        <Bot size={14} />
+                                    </div>
                                 )}
-                                {m.contenu}
-                                {m.proposition &&
-                                    m.proposition.etat === "en_attente" && (
-                                        <span className="mt-2 flex gap-2">
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    void trancher(i, true)
-                                                }
-                                                className="rounded-lg bg-green-700 px-3 py-1.5 text-xs font-bold text-white"
-                                            >
-                                                Confirmer
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() =>
-                                                    void trancher(i, false)
-                                                }
-                                                className="rounded-lg bg-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700"
-                                            >
-                                                Refuser
-                                            </button>
-                                        </span>
+                                <div
+                                    className={`max-w-[80%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-sm shadow-sm ${
+                                        m.role === "user"
+                                            ? "rounded-tr-md bg-green-800 text-white"
+                                            : "rounded-tl-md bg-white text-slate-800 ring-1 ring-slate-200"
+                                    }`}
+                                >
+                                    {m.image && (
+                                        // eslint-disable-next-line @next/next/no-img-element
+                                        <img
+                                            src={m.image}
+                                            alt="Image jointe"
+                                            className="mb-1.5 max-h-44 rounded-xl"
+                                        />
                                     )}
-                                {m.proposition &&
-                                    m.proposition.etat === "confirmee" && (
-                                        <span className="mt-1 block text-[11px] font-semibold text-green-700">
-                                            ✓ Confirmée et enregistrée
-                                        </span>
-                                    )}
-                                {m.proposition &&
-                                    m.proposition.etat === "refusee" && (
-                                        <span className="mt-1 block text-[11px] text-slate-500">
-                                            ✕ Refusée — rien n'a été enregistré
-                                        </span>
-                                    )}
+                                    {m.contenu}
+                                    <span
+                                        className={`mt-1 block text-right text-[10px] ${
+                                            m.role === "user"
+                                                ? "text-green-200"
+                                                : "text-slate-400"
+                                        }`}
+                                    >
+                                        {m.heure}
+                                    </span>
+                                    {m.proposition &&
+                                        m.proposition.etat === "en_attente" && (
+                                            <span className="mt-2 flex gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        void trancher(i, true)
+                                                    }
+                                                    className="rounded-xl bg-green-700 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-green-600"
+                                                >
+                                                    ✓ Confirmer
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        void trancher(i, false)
+                                                    }
+                                                    className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-600 ring-1 ring-slate-200 transition hover:bg-slate-200"
+                                                >
+                                                    ✕ Refuser
+                                                </button>
+                                            </span>
+                                        )}
+                                    {m.proposition &&
+                                        m.proposition.etat === "confirmee" && (
+                                            <span className="mt-1 block text-[11px] font-semibold text-green-700">
+                                                ✓ Confirmée et enregistrée
+                                            </span>
+                                        )}
+                                    {m.proposition &&
+                                        (m.proposition.etat === "refusee" ||
+                                            m.proposition.etat === "erreur") && (
+                                            <span className="mt-1 block text-[11px] text-slate-500">
+                                                {m.proposition.etat === "refusee"
+                                                    ? "✕ Refusée — rien n'a été enregistré"
+                                                    : "⚠ Action non aboutie"}
+                                            </span>
+                                        )}
+                                </div>
                             </div>
                         ))}
+
                         {envoi && (
-                            <p className="text-xs text-slate-500">
-                                Avicult IA réfléchit…
-                            </p>
+                            <div className="flex gap-2">
+                                <div className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-green-700 to-emerald-500 text-white">
+                                    <Bot size={14} />
+                                </div>
+                                <div className="flex items-center gap-1.5 rounded-2xl rounded-tl-md bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">
+                                    <span className="h-2 w-2 animate-bounce rounded-full bg-green-600 [animation-delay:-0.3s]" />
+                                    <span className="h-2 w-2 animate-bounce rounded-full bg-green-600 [animation-delay:-0.15s]" />
+                                    <span className="h-2 w-2 animate-bounce rounded-full bg-green-600" />
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Suggestions */}
+                        {messages.length <= 2 && !envoi && (
+                            <div className="flex flex-wrap gap-2 pl-9">
+                                {SUGGESTIONS.map((s) => (
+                                    <button
+                                        key={s}
+                                        onClick={() => void envoyer(s)}
+                                        className="flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-medium text-green-800 ring-1 ring-green-200 transition hover:bg-green-50"
+                                    >
+                                        <Sparkles size={12} className="text-amber-500" />
+                                        {s}
+                                    </button>
+                                ))}
+                            </div>
                         )}
                     </div>
 
+                    {/* Image jointe */}
                     {image && (
-                        <div className="flex items-center gap-2 border-t border-slate-200 px-3 py-2">
+                        <div className="flex items-center gap-2 border-t border-slate-200 bg-white px-3 py-2">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
                                 src={image}
@@ -355,12 +540,13 @@ export default function CopiloteIA() {
                         </div>
                     )}
 
+                    {/* Saisie */}
                     <form
                         onSubmit={(e) => {
                             e.preventDefault();
                             void envoyer();
                         }}
-                        className="flex gap-2 border-t border-slate-200 p-2"
+                        className="flex items-end gap-2 border-t border-slate-200 bg-white p-2.5"
                     >
                         <input
                             ref={fichierRef}
@@ -380,20 +566,38 @@ export default function CopiloteIA() {
                         <input
                             value={saisie}
                             onChange={(e) => setSaisie(e.target.value)}
-                            placeholder="Écrivez, dictez ou joignez une photo…"
-                            className="champ min-h-11! flex-1"
+                            placeholder={
+                                enregistrement
+                                    ? "Écoute en cours…"
+                                    : "Écrivez ou dictez votre message…"
+                            }
+                            className={`champ min-h-11! flex-1 ${enregistrement ? "ring-2 ring-red-400" : ""}`}
                         />
+                        <button
+                            type="button"
+                            onClick={basculerDictée}
+                            aria-label={
+                                enregistrement ? "Arrêter la dictée" : "Dicter"
+                            }
+                            className={`flex min-h-11! w-11! shrink-0 items-center justify-center rounded-xl transition ${
+                                enregistrement
+                                    ? "animate-pulse bg-red-500 text-white"
+                                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                            }`}
+                        >
+                            <Mic size={19} />
+                        </button>
                         <button
                             type="submit"
                             disabled={envoi || (!saisie.trim() && !image)}
-                            className="btn-primaire min-h-11! px-3!"
+                            className="btn-primaire min-h-11! px-3.5!"
                             aria-label="Envoyer"
                         >
                             <Send size={18} />
                         </button>
                     </form>
-                    <p className="border-t border-slate-100 px-3 py-1.5 text-center text-[10px] text-slate-400">
-                        Avicult IA est un aide, pas un vétérinaire — en cas de
+                    <p className="border-t border-slate-100 bg-slate-50 px-3 py-1.5 text-center text-[10px] text-slate-400">
+                        Avicult IA est une aide, pas un vétérinaire — en cas de
                         doute sanitaire, appelez un professionnel.
                     </p>
                 </div>

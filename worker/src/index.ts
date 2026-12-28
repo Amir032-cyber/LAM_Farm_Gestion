@@ -622,6 +622,45 @@ async function handleAssistant(req: Request, env: Env): Promise<Response> {
     const role = await roleDeLaFerme(env, jwt, farmId);
     if (!role) return json({ error: "Accès refusé à cette ferme" }, 403);
 
+    // Workers AI renvoie tantôt {response, tool_calls} (format simple),
+    // tantôt le format OpenAI {choices:[{message:{content, tool_calls:[{function:{name,arguments}}]}}]}.
+    const extraire = (raw: unknown): {
+        texte: string;
+        appels: { name: string; arguments?: unknown }[];
+    } => {
+        const r = (raw ?? {}) as {
+            response?: string;
+            tool_calls?: {
+                name?: string;
+                arguments?: unknown;
+                function?: { name?: string; arguments?: unknown };
+            }[];
+            choices?: {
+                message?: {
+                    content?: string;
+                    tool_calls?: {
+                        name?: string;
+                        arguments?: unknown;
+                        function?: { name?: string; arguments?: unknown };
+                    }[];
+                };
+            }[];
+        };
+        const msg = r.choices?.[0]?.message;
+        const texte =
+            (typeof msg?.content === "string" ? msg.content : "") ||
+            r.response ||
+            "";
+        const bruts = msg?.tool_calls ?? r.tool_calls ?? [];
+        const appels = bruts
+            .map((c) => ({
+                name: c.function?.name ?? c.name ?? "",
+                arguments: c.function?.arguments ?? c.arguments,
+            }))
+            .filter((c) => c.name);
+        return { texte: texte.trim(), appels };
+    };
+
     // Audit de la demande
     void sb(env, jwt)
         .post("ai_audit_logs", {
@@ -664,10 +703,10 @@ async function handleAssistant(req: Request, env: Env): Promise<Response> {
                         },
                     ],
                 }
-            )) as { response?: string };
+            )) as unknown;
             return json({
                 message:
-                    vision.response ??
+                    extraire(vision).texte ||
                     "Je n'ai pas pu analyser l'image. Décrivez-la ou réessayez.",
             });
         } catch {
@@ -728,23 +767,36 @@ async function handleAssistant(req: Request, env: Env): Promise<Response> {
         return (a ?? {}) as Record<string, unknown>;
     };
 
-    try {
-        const reponse = (await env.AI.run(env.AI_MODEL, {
-            messages: messagesBase,
-            tools: outilsAutorises,
-        })) as {
-            response?: string;
-            tool_calls?: {
-                name: string;
-                arguments?: Record<string, unknown> | string;
-            }[];
-        };
+    const lancerModele = async (messages: unknown[]) => {
+        const outilsFormates = outilsAutorises.map((o) => ({
+            type: "function",
+            function: {
+                name: o.name,
+                description: o.description,
+                parameters: o.parameters,
+            },
+        }));
+        try {
+            return extraire(
+                await env.AI.run(env.AI_MODEL, {
+                    messages,
+                    tools: outilsFormates,
+                })
+            );
+        } catch {
+            // Repli sans outils : au moins une réponse texte garantie
+            return extraire(
+                await env.AI.run(env.AI_MODEL, { messages })
+            );
+        }
+    };
 
-        const appels = reponse.tool_calls ?? [];
+    try {
+        const { texte: texteModele, appels } = await lancerModele(messagesBase);
         if (appels.length === 0) {
             return json({
                 message:
-                    reponse.response ??
+                    texteModele ||
                     "Je n'ai pas compris votre demande. Reformulez ou utilisez les écrans.",
             });
         }
@@ -792,31 +844,32 @@ async function handleAssistant(req: Request, env: Env): Promise<Response> {
         if (lectures.length > 0) {
             // Seconde passe : le modèle reformule les données en phrases
             try {
-                const synthese = (await env.AI.run(env.AI_MODEL, {
-                    messages: [
-                        ...messagesBase,
-                        {
-                            role: "system",
-                            content:
-                                "Les résultats d'outils ci-dessous sont des données brutes. " +
-                                "Réponds à la demande de l'utilisateur en 2 à 5 phrases, " +
-                                "en français, avec les chiffres importants. Aucun JSON.",
-                        },
-                        {
-                            role: "user",
-                            content: `Résultats des outils : ${JSON.stringify(
-                                lectures.map((l) => ({
-                                    outil: l.outil,
-                                    donnees: l.donnees,
-                                }))
-                            )}`,
-                        },
-                    ],
-                })) as { response?: string };
+                const synthese = extraire(
+                    await env.AI.run(env.AI_MODEL, {
+                        messages: [
+                            ...messagesBase,
+                            {
+                                role: "system",
+                                content:
+                                    "Les résultats d'outils ci-dessous sont des données brutes. " +
+                                    "Réponds à la demande de l'utilisateur en 2 à 5 phrases, " +
+                                    "en français, avec les chiffres importants. Aucun JSON.",
+                            },
+                            {
+                                role: "user",
+                                content: `Résultats des outils : ${JSON.stringify(
+                                    lectures.map((l) => ({
+                                        outil: l.outil,
+                                        donnees: l.donnees,
+                                    }))
+                                )}`,
+                            },
+                        ],
+                    })
+                );
                 return json({
                     message:
-                        synthese.response?.trim() ||
-                        resumeFallback(lectures),
+                        synthese.texte || resumeFallback(lectures),
                     data: lectures,
                 });
             } catch {
@@ -826,7 +879,7 @@ async function handleAssistant(req: Request, env: Env): Promise<Response> {
 
         return json({
             message:
-                reponse.response ??
+                texteModele ||
                 "Je n'ai pas compris votre demande. Reformulez ou utilisez les écrans.",
         });
     } catch (err) {

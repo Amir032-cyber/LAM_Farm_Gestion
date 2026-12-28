@@ -10,6 +10,22 @@ interface LignePanier {
     quantity: number;
 }
 
+const LABELS_STATUT: Record<string, string> = {
+    nouvelle: "Nouvelle",
+    confirmee: "Confirmée",
+    preparee: "En préparation",
+    livree: "Livrée",
+    annulee: "Annulée",
+};
+
+interface CommandeSuivie {
+    id: string;
+    status: string;
+    total: number;
+    created_at: string;
+    items: { name: string; quantity: number }[];
+}
+
 const LABELS_PAIEMENT: Record<string, string> = {
     especes: "Espèces à la livraison",
     mobile_money: "Mobile Money",
@@ -42,6 +58,15 @@ export default function BoutiquePublique() {
         null
     );
     const [chargement, setChargement] = useState(true);
+    const [recherche, setRecherche] = useState("");
+    const [suiviTel, setSuiviTel] = useState("");
+    const [suivis, setSuivis] = useState<CommandeSuivie[] | null>(null);
+    const [suiviEnCours, setSuiviEnCours] = useState(false);
+
+    // Titre de l'onglet = nom de la boutique (pratique quand le lien est partagé)
+    useEffect(() => {
+        if (shop) document.title = `${shop.name} — Boutique`;
+    }, [shop]);
 
     // ---------- Chargement ----------
     useEffect(() => {
@@ -115,9 +140,37 @@ export default function BoutiquePublique() {
             [...new Set(articles.map((a) => a.category).filter(Boolean))] as string[],
         [articles]
     );
-    const articlesFiltres = categorie
-        ? articles.filter((a) => a.category === categorie)
-        : articles;
+    const articlesFiltres = articles.filter((a) => {
+        if (categorie && a.category !== categorie) return false;
+        if (recherche) {
+            const q = recherche.toLowerCase();
+            return (
+                a.name.toLowerCase().includes(q) ||
+                (a.description ?? "").toLowerCase().includes(q)
+            );
+        }
+        return true;
+    });
+
+    async function suivreCommandes() {
+        if (!shop || suiviTel.replace(/\D/g, "").length < 8) return;
+        setSuiviEnCours(true);
+        const { data, error } = await supabase.rpc("track_shop_order", {
+            p_shop: shop.id,
+            p_phone: suiviTel,
+        });
+        setSuiviEnCours(false);
+        if (!error) setSuivis((data as CommandeSuivie[]) ?? []);
+    }
+
+    function lienWhatsAppCommande() {
+        if (!shop?.whatsapp || !confirmee) return null;
+        const tel = shop.whatsapp.replace(/\D/g, "");
+        const msg = encodeURIComponent(
+            `Bonjour ${shop.name}, je viens de passer commande sur votre boutique en ligne (n° ${confirmee.id.slice(0, 8).toUpperCase()}) pour ${formatPrix(confirmee.total)}. Voici mon nom : ${commande.name}. Pouvez-vous me confirmer ?`
+        );
+        return `https://wa.me/${tel}?text=${msg}`;
+    }
 
     const lignesPanier = panier
         .map((l) => ({
@@ -216,12 +269,24 @@ export default function BoutiquePublique() {
                     a été transmise à {shop.name}. Le propriétaire vous
                     contactera pour confirmer et organiser la livraison.
                 </p>
-                <button
-                    onClick={() => setConfirmee(null)}
-                    className="btn-primaire mt-2"
-                >
-                    Continuer mes achats
-                </button>
+                <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                    <button
+                        onClick={() => setConfirmee(null)}
+                        className="btn-primaire"
+                    >
+                        Continuer mes achats
+                    </button>
+                    {lienWhatsAppCommande() && (
+                        <a
+                            href={lienWhatsAppCommande()!}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn-secondaire flex items-center justify-center gap-2"
+                        >
+                            Confirmer sur WhatsApp
+                        </a>
+                    )}
+                </div>
             </div>
         );
     }
@@ -337,6 +402,16 @@ export default function BoutiquePublique() {
                     ))}
                 </div>
             )}
+
+            {/* Recherche */}
+            <div className="px-4 pt-3">
+                <input
+                    className="champ"
+                    placeholder="🔍 Rechercher un article…"
+                    value={recherche}
+                    onChange={(e) => setRecherche(e.target.value)}
+                />
+            </div>
 
             {/* Grille produits */}
             <main className="grid grid-cols-2 gap-3 px-4 pt-3 sm:grid-cols-3">
@@ -582,6 +657,68 @@ export default function BoutiquePublique() {
                     </div>
                 </div>
             )}
+
+            {/* Suivi de commande */}
+            <section className="mx-4 mt-6 rounded-2xl bg-white p-4 ring-1 ring-[#ded9cf]">
+                <h2 className="mb-1 text-sm font-bold">Suivre ma commande</h2>
+                <p className="mb-2 text-xs text-slate-500">
+                    Entrez le numéro de téléphone utilisé à la commande.
+                </p>
+                <div className="flex gap-2">
+                    <input
+                        className="champ min-h-10!"
+                        placeholder="Téléphone"
+                        inputMode="tel"
+                        value={suiviTel}
+                        onChange={(e) => setSuiviTel(e.target.value)}
+                    />
+                    <button
+                        onClick={() => void suivreCommandes()}
+                        disabled={suiviEnCours}
+                        className="btn-secondaire min-h-10! shrink-0 px-4!"
+                    >
+                        {suiviEnCours ? "…" : "Voir"}
+                    </button>
+                </div>
+                {suivis !== null && (
+                    <div className="mt-3 flex flex-col gap-2">
+                        {suivis.length === 0 && (
+                            <p className="text-xs text-slate-500">
+                                Aucune commande trouvée pour ce numéro.
+                            </p>
+                        )}
+                        {suivis.map((c) => (
+                            <div
+                                key={c.id}
+                                className="rounded-xl border border-slate-100 p-3 text-sm"
+                            >
+                                <div className="flex items-center justify-between">
+                                    <span className="font-semibold">
+                                        {LABELS_STATUT[c.status] ?? c.status}
+                                    </span>
+                                    <span className="text-xs text-slate-500">
+                                        {new Date(
+                                            c.created_at
+                                        ).toLocaleDateString("fr-FR", {
+                                            day: "numeric",
+                                            month: "short",
+                                        })}{" "}
+                                        · {formatPrix(c.total)}
+                                    </span>
+                                </div>
+                                <p className="mt-1 text-xs text-slate-500">
+                                    {c.items
+                                        .map(
+                                            (i) =>
+                                                `${i.name} × ${i.quantity}`
+                                        )
+                                        .join(" · ")}
+                                </p>
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </section>
         </div>
     );
 }
