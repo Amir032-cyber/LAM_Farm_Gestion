@@ -75,6 +75,7 @@ export default function BoutiqueAdmin() {
         category: "",
         stock_qty: "",
         active: true,
+        featured: false,
     });
     const [photoArticle, setPhotoArticle] = useState<File | null>(null);
     const photoRef = useRef<HTMLInputElement>(null);
@@ -189,6 +190,7 @@ export default function BoutiqueAdmin() {
             category: "",
             stock_qty: "",
             active: true,
+            featured: false,
         });
         setPhotoArticle(null);
     }
@@ -203,6 +205,7 @@ export default function BoutiqueAdmin() {
             category: a.category ?? "",
             stock_qty: a.stock_qty === null ? "" : String(a.stock_qty),
             active: a.active,
+            featured: a.featured ?? false,
         });
         setPhotoArticle(null);
     }
@@ -233,6 +236,7 @@ export default function BoutiqueAdmin() {
                     ? null
                     : Number(articleForm.stock_qty),
             active: articleForm.active,
+            featured: articleForm.featured,
             ...(image_path ? { image_path } : {}),
         };
         const { error } = articleForm.id
@@ -615,6 +619,19 @@ export default function BoutiqueAdmin() {
                                     />
                                     En vente
                                 </label>
+                                <label className="flex items-center gap-2 text-sm">
+                                    <input
+                                        type="checkbox"
+                                        checked={articleForm.featured}
+                                        onChange={(e) =>
+                                            setArticleForm((f) => ({
+                                                ...f,
+                                                featured: e.target.checked,
+                                            }))
+                                        }
+                                    />
+                                    ★ En vedette
+                                </label>
                             </div>
                             <div className="flex gap-2">
                                 <button type="submit" className="btn-primaire flex-1">
@@ -671,12 +688,29 @@ export default function BoutiqueAdmin() {
                                         {a.category && ` · ${a.category}`}
                                     </p>
                                 </div>
-                                <button
-                                    onClick={() => editerArticle(a)}
-                                    className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700"
-                                >
-                                    Modifier
-                                </button>
+                                <div className="flex shrink-0 flex-col items-end gap-1">
+                                    <button
+                                        onClick={() =>
+                                            void supabase
+                                                .from("shop_items")
+                                                .update({
+                                                    featured: !a.featured,
+                                                })
+                                                .eq("id", a.id)
+                                                .then(() => charger())
+                                        }
+                                        title={a.featured ? "Retirer des vedettes" : "Mettre en vedette"}
+                                        className={`text-lg leading-none ${a.featured ? "text-amber-500" : "text-slate-300 hover:text-amber-400"}`}
+                                    >
+                                        ★
+                                    </button>
+                                    <button
+                                        onClick={() => editerArticle(a)}
+                                        className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700"
+                                    >
+                                        Modifier
+                                    </button>
+                                </div>
                             </div>
                         ))}
                         {articles.length === 0 && shop && (

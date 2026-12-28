@@ -62,6 +62,11 @@ export default function BoutiquePublique() {
     const [suiviTel, setSuiviTel] = useState("");
     const [suivis, setSuivis] = useState<CommandeSuivie[] | null>(null);
     const [suiviEnCours, setSuiviEnCours] = useState(false);
+    const [articleSel, setArticleSel] = useState<ArticleBoutique | null>(null);
+    const [tri, setTri] = useState<"vedette" | "prix_asc" | "prix_desc" | "nom">(
+        "vedette"
+    );
+    const [qteSel, setQteSel] = useState(1);
 
     // Titre de l'onglet = nom de la boutique (pratique quand le lien est partagé)
     useEffect(() => {
@@ -140,17 +145,52 @@ export default function BoutiquePublique() {
             [...new Set(articles.map((a) => a.category).filter(Boolean))] as string[],
         [articles]
     );
-    const articlesFiltres = articles.filter((a) => {
-        if (categorie && a.category !== categorie) return false;
-        if (recherche) {
-            const q = recherche.toLowerCase();
-            return (
-                a.name.toLowerCase().includes(q) ||
-                (a.description ?? "").toLowerCase().includes(q)
+    const articlesFiltres = useMemo(() => {
+        const f = articles.filter((a) => {
+            if (categorie && a.category !== categorie) return false;
+            if (recherche) {
+                const q = recherche.toLowerCase();
+                return (
+                    a.name.toLowerCase().includes(q) ||
+                    (a.description ?? "").toLowerCase().includes(q)
+                );
+            }
+            return true;
+        });
+        const trie = [...f];
+        if (tri === "prix_asc")
+            trie.sort((x, y) => x.price - y.price);
+        else if (tri === "prix_desc")
+            trie.sort((x, y) => y.price - x.price);
+        else if (tri === "nom")
+            trie.sort((x, y) => x.name.localeCompare(y.name, "fr"));
+        else
+            trie.sort(
+                (x, y) =>
+                    Number(y.featured ?? false) - Number(x.featured ?? false) ||
+                    x.name.localeCompare(y.name, "fr")
             );
-        }
-        return true;
-    });
+        return trie;
+    }, [articles, categorie, recherche, tri]);
+
+    function ouvrirArticle(a: ArticleBoutique) {
+        setArticleSel(a);
+        setQteSel(1);
+    }
+
+    function ajouterQuantite(id: string, qte: number) {
+        setPanier((p) => {
+            const n = p.some((l) => l.item_id === id)
+                ? p.map((l) =>
+                      l.item_id === id
+                          ? { ...l, quantity: l.quantity + qte }
+                          : l
+                  )
+                : [...p, { item_id: id, quantity: qte }];
+            persister(n);
+            return n;
+        });
+    }
 
     async function suivreCommandes() {
         if (!shop || suiviTel.replace(/\D/g, "").length < 8) return;
@@ -403,14 +443,27 @@ export default function BoutiquePublique() {
                 </div>
             )}
 
-            {/* Recherche */}
-            <div className="px-4 pt-3">
+            {/* Recherche + tri */}
+            <div className="flex gap-2 px-4 pt-3">
                 <input
-                    className="champ"
+                    className="champ min-w-0 flex-1"
                     placeholder="🔍 Rechercher un article…"
                     value={recherche}
                     onChange={(e) => setRecherche(e.target.value)}
                 />
+                <select
+                    className="champ w-32! shrink-0 text-xs!"
+                    value={tri}
+                    onChange={(e) =>
+                        setTri(e.target.value as typeof tri)
+                    }
+                    aria-label="Trier les articles"
+                >
+                    <option value="vedette">★ Vedettes</option>
+                    <option value="prix_asc">Prix croissant</option>
+                    <option value="prix_desc">Prix décroissant</option>
+                    <option value="nom">Nom (A→Z)</option>
+                </select>
             </div>
 
             {/* Grille produits */}
@@ -423,7 +476,8 @@ export default function BoutiquePublique() {
                     return (
                         <article
                             key={a.id}
-                            className="flex flex-col overflow-hidden rounded-2xl bg-white ring-1 ring-[#ded9cf]"
+                            onClick={() => ouvrirArticle(a)}
+                            className="flex cursor-pointer flex-col overflow-hidden rounded-2xl bg-white ring-1 ring-[#ded9cf] transition hover:shadow-md"
                         >
                             <div className="relative h-32 bg-green-50">
                                 {img ? (
@@ -437,6 +491,11 @@ export default function BoutiquePublique() {
                                     <div className="flex h-full items-center justify-center text-3xl">
                                         🥚
                                     </div>
+                                )}
+                                {a.featured && (
+                                    <span className="absolute right-2 top-2 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-bold text-amber-950 shadow">
+                                        ★ Vedette
+                                    </span>
                                 )}
                                 {a.category && (
                                     <span className="absolute left-2 top-2 rounded-full bg-green-900/80 px-2 py-0.5 text-[10px] font-bold text-white">
@@ -458,7 +517,10 @@ export default function BoutiquePublique() {
                                         {a.description}
                                     </p>
                                 )}
-                                <div className="mt-auto flex items-end justify-between pt-1">
+                                <div
+                                    className="mt-auto flex items-end justify-between pt-1"
+                                    onClick={(e) => e.stopPropagation()}
+                                >
                                     <div>
                                         <p className="text-sm font-bold text-green-800">
                                             {formatPrix(a.price)}
@@ -719,6 +781,147 @@ export default function BoutiquePublique() {
                     </div>
                 )}
             </section>
+
+            {/* Fiche produit */}
+            {articleSel && (
+                <div
+                    className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center"
+                    onClick={() => setArticleSel(null)}
+                >
+                    <div
+                        className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white sm:rounded-3xl"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="relative h-56 bg-green-50">
+                            {urlShopMedia(articleSel.image_path) ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                    src={urlShopMedia(articleSel.image_path)!}
+                                    alt={articleSel.name}
+                                    className="h-full w-full object-cover"
+                                />
+                            ) : (
+                                <div className="flex h-full items-center justify-center text-6xl">
+                                    🥚
+                                </div>
+                            )}
+                            <button
+                                onClick={() => setArticleSel(null)}
+                                className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full bg-black/50 text-white"
+                                aria-label="Fermer"
+                            >
+                                ✕
+                            </button>
+                            {articleSel.featured && (
+                                <span className="absolute left-3 top-3 rounded-full bg-amber-400 px-2.5 py-1 text-xs font-bold text-amber-950 shadow">
+                                    ★ Article vedette
+                                </span>
+                            )}
+                        </div>
+                        <div className="flex flex-col gap-3 p-4">
+                            <div>
+                                <h2 className="text-lg font-bold">
+                                    {articleSel.name}
+                                </h2>
+                                {articleSel.category && (
+                                    <p className="text-xs font-semibold text-green-700">
+                                        {articleSel.category}
+                                    </p>
+                                )}
+                            </div>
+                            <div className="flex items-baseline gap-2">
+                                <p className="text-2xl font-bold text-green-800">
+                                    {formatPrix(articleSel.price)}
+                                </p>
+                                <p className="text-sm text-slate-500">
+                                    / {articleSel.unit_label}
+                                </p>
+                            </div>
+                            <p
+                                className={`text-xs font-semibold ${
+                                    articleSel.stock_qty !== null &&
+                                    articleSel.stock_qty <= 0
+                                        ? "text-red-600"
+                                        : articleSel.stock_qty !== null &&
+                                            articleSel.stock_qty <= 10
+                                          ? "text-amber-600"
+                                          : "text-green-700"
+                                }`}
+                            >
+                                {articleSel.stock_qty === null
+                                    ? "Disponible sur commande"
+                                    : articleSel.stock_qty <= 0
+                                      ? "Rupture de stock"
+                                      : articleSel.stock_qty <= 10
+                                        ? `Plus que ${articleSel.stock_qty} en stock`
+                                        : `${articleSel.stock_qty} en stock`}
+                            </p>
+                            {articleSel.description && (
+                                <p className="whitespace-pre-wrap text-sm text-slate-600">
+                                    {articleSel.description}
+                                </p>
+                            )}
+
+                            {/* Quantité + panier */}
+                            <div className="flex items-center gap-3">
+                                <div className="flex items-center gap-2 rounded-full bg-slate-100 px-2 py-1">
+                                    <button
+                                        onClick={() =>
+                                            setQteSel((q) => Math.max(1, q - 1))
+                                        }
+                                        className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-lg font-bold shadow"
+                                    >
+                                        −
+                                    </button>
+                                    <span className="w-8 text-center font-bold">
+                                        {qteSel}
+                                    </span>
+                                    <button
+                                        onClick={() =>
+                                            setQteSel((q) => q + 1)
+                                        }
+                                        className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-lg font-bold shadow"
+                                    >
+                                        +
+                                    </button>
+                                </div>
+                                <button
+                                    onClick={() => {
+                                        ajouterQuantite(articleSel.id, qteSel);
+                                        setArticleSel(null);
+                                    }}
+                                    disabled={
+                                        articleSel.stock_qty !== null &&
+                                        articleSel.stock_qty <= 0
+                                    }
+                                    className="btn-primaire flex-1"
+                                >
+                                    Ajouter au panier ·{" "}
+                                    {formatPrix(articleSel.price * qteSel)}
+                                </button>
+                            </div>
+
+                            {/* Contacter le vendeur */}
+                            {shop.whatsapp && (
+                                <a
+                                    href={`https://wa.me/${shop.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent(
+                                        `Bonjour ${shop.name}, je suis intéressé(e) par « ${articleSel.name} » (${formatPrix(articleSel.price)} / ${articleSel.unit_label}).`
+                                    )}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-600"
+                                >
+                                    💬 Contacter le vendeur sur WhatsApp
+                                </a>
+                            )}
+                            <p className="text-center text-[11px] text-slate-400">
+                                Vendeur : {shop.name}
+                                {shop.address ? ` · ${shop.address}` : ""}
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

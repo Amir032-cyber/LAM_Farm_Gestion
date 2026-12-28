@@ -259,6 +259,7 @@ export interface ArticleBoutique {
     image_path: string | null;
     stock_qty: number | null;
     active: boolean;
+    featured: boolean;
     sort_order: number;
     created_at: string;
 }
