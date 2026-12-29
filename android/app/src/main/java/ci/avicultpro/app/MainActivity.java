@@ -26,6 +26,10 @@ import java.io.InputStream;
  */
 public class MainActivity extends BridgeActivity {
 
+    // true dès qu'une page du site a échoué à charger : on sert alors
+    // la version embarquée dans l'APK, sans écran d'erreur visible.
+    private boolean modeLocal = false;
+
     private static final String URL_APP =
         "https://avicultpro.laminesytraore004.workers.dev";
 
@@ -77,8 +81,9 @@ public class MainActivity extends BridgeActivity {
                 }
 
                 // 2) Pages : en ligne on laisse passer (toujours frais) ;
-                //    hors ligne on sert la version embarquée dans l'APK.
-                if (horsLigne() && estPage(path)) {
+                //    hors ligne (ou après un échec de chargement) on sert
+                //    la version embarquée dans l'APK.
+                if ((horsLigne() || modeLocal) && estPage(path)) {
                     boolean rsc = estRequeteRsc(request);
                     WebResourceResponse page = lirePage(path, rsc);
                     if (page != null) return page;
@@ -94,10 +99,25 @@ public class MainActivity extends BridgeActivity {
             ) {
                 super.onReceivedError(view, request, error);
                 if (request != null && request.isForMainFrame()) {
-                    view.loadDataWithBaseURL(
-                        URL_APP, PAGE_HORS_LIGNE, "text/html", "UTF-8", null
-                    );
+                    if (!modeLocal) {
+                        // Bascule transparente sur la version embarquée :
+                        // l'utilisateur ne voit jamais d'écran d'erreur.
+                        modeLocal = true;
+                        view.reload();
+                    } else {
+                        // Même la version embarquée a échoué : dernier recours.
+                        view.loadDataWithBaseURL(
+                            URL_APP, PAGE_HORS_LIGNE, "text/html", "UTF-8", null
+                        );
+                    }
                 }
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                // Le réseau est revenu : on repasse sur la version en ligne.
+                if (!horsLigne()) modeLocal = false;
             }
         });
     }
