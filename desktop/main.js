@@ -1,9 +1,11 @@
 const { app, BrowserWindow, shell } = require("electron");
 const path = require("path");
+const { creerServeur } = require("./server");
 
-const URL_APP = "https://avicultpro.laminesytraore004.workers.dev";
+let serveur = null;
+let port = 0;
 
-function createWindow() {
+async function createWindow() {
     const win = new BrowserWindow({
         width: 1280,
         height: 860,
@@ -18,12 +20,16 @@ function createWindow() {
         },
     });
 
-    win.loadURL(URL_APP);
+    // Le serveur local relaie vers le site en ligne et bascule sur les
+    // fichiers embarqués (site/) quand il n'y a pas de réseau : l'app
+    // fonctionne hors-ligne avec une origine stable.
+    if (!serveur) {
+        ({ server: serveur, port } = await creerServeur());
+    }
+    win.loadURL(`http://127.0.0.1:${port}/`);
 
-    // Hors ligne / erreur réseau : page dédiée au lieu de l'écran blanc
-    // « site impossible à atteindre » d'Electron.
+    // Sécurité : si le serveur local tombe, page dédiée.
     win.webContents.on("did-fail-load", (event, errorCode, errorDesc, url, isMainFrame) => {
-        // -3 = ERR_ABORTED (navigation annulée, cas normal)
         if (isMainFrame && errorCode !== -3) {
             win.loadFile(path.join(__dirname, "offline.html"));
         }
@@ -37,12 +43,13 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-    createWindow();
+    void createWindow();
     app.on("activate", () => {
-        if (BrowserWindow.getAllWindows().length === 0) createWindow();
+        if (BrowserWindow.getAllWindows().length === 0) void createWindow();
     });
 });
 
 app.on("window-all-closed", () => {
+    if (serveur) serveur.close();
     if (process.platform !== "darwin") app.quit();
 });

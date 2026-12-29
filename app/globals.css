@@ -65,6 +65,19 @@ th {
     table-layout: auto;
 }
 
+/* Les enfants flex/grid ne doivent jamais déborder de leur parent :
+   sans min-width:0, un long texte non césurable pousse toute la carte. */
+.flex > *,
+.grid > * {
+    min-width: 0;
+}
+img,
+svg,
+video,
+canvas {
+    max-width: 100%;
+}
+
 /* Cibles tactiles ≥ 48 px */
 .btn,
 .btn-primaire,
